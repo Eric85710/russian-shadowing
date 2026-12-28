@@ -207,7 +207,7 @@ function toggle() {
   if (!audio.paused) { audio.pause(); return; }
   if (audio.ended || audio.currentTime >= S[cur].end - .1) go(cur); else start();
 }
-function finish() { audio.pause(); done[story.id] = (done[story.id] || 0) + 1; store.set('done', done); if (uid) api('progress', { story: story.id }).catch(() => {}); drawLibrary(); $('hint').textContent = '聽完整篇了'; }
+function finish() { audio.pause(); done[story.id] = (done[story.id] || 0) + 1; store.set('done', done); pushListen(story.id); drawLibrary(); $('hint').textContent = '聽完整篇了'; }
 function advance() {
   if (cur >= S.length - 1) return finish();
   cur++; plays = 1; handled = false; drawNow();
@@ -370,6 +370,7 @@ addEventListener('keydown', e => {
 let view = 'story';
 function route() {
   let name = location.hash.slice(1);
+  arrival = /^(register|s)=/.test(name) ? '#' + name : '';
   if (name.startsWith('register=')) {   // 邀請連結：帶好邀請碼，並把它從網址列拿掉
     $('upCode').value = name.slice(9); authTab('up'); name = 'account';
     history.replaceState(null, '', '#account');
@@ -397,23 +398,47 @@ function authTab(mode) {
 }
 for (const x of $('authMode').querySelectorAll('button')) x.onclick = () => authTab(x.dataset.auth);
 /* ---------- 帳號與同步 ---------- */
-var synced = false, prefsTimer = null, sentenceTimer = null, unsent = 0;
+var synced = false, prefsTimer = null, sentenceTimer = null, arrival = '';
 function pushPrefs() {
   if (!synced) return;
   clearTimeout(prefsTimer);
   prefsTimer = setTimeout(() => api('prefs', { prefs, theme: store.get('theme', ''), accent: store.get('accent', 'cobalt') }).catch(() => {}), 800);
 }
-function flushSentences(keepalive) {
+/* 還沒送到伺服器的紀錄先存在這台裝置，伺服器確認後才刪，斷線也不會不見。
+   送出過的那批（sent）內容不再改；重送時編號相同，伺服器只會算一次。 */
+const newBatch = () => [...crypto.getRandomValues(new Uint8Array(12))].map(x => x.toString(16).padStart(2, '0')).join('');
+async function flushProgress(keepalive) {
   clearTimeout(sentenceTimer);
-  if (!uid || !unsent) return;
-  const body = JSON.stringify({ day: today(), sentences: unsent }); unsent = 0;
-  fetch('api/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive }).catch(() => {});
+  const box = store.get('outbox', []);
+  if (!uid || !box.length || navigator.onLine === false) return;
+  for (const x of box) x.sent = true;
+  store.set('outbox', box);
+  await Promise.all(box.map(async ({ sent, ...x }) => {
+    try {
+      const r = await fetch('api/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(x), keepalive });
+      if (r.ok) store.set('outbox', store.get('outbox', []).filter(y => y.batch !== x.batch));
+    } catch {}
+  }));
 }
-function pushSentences(n) { if (!uid) return; unsent += n; clearTimeout(sentenceTimer); sentenceTimer = setTimeout(flushSentences, 3000); }
-addEventListener('pagehide', () => flushSentences(true));
+function pushSentences(n) {
+  if (!uid) return;
+  const box = store.get('outbox', []), day = today();
+  let last = box.at(-1);
+  if (!last || last.sent || last.story || last.day !== day || last.sentences >= 1000) box.push(last = { batch: newBatch(), day, sentences: 0 });
+  last.sentences += n; store.set('outbox', box);
+  clearTimeout(sentenceTimer); sentenceTimer = setTimeout(() => flushProgress(), 3000);
+}
+function pushListen(id) {
+  if (!uid) return;
+  store.set('outbox', [...store.get('outbox', []), { batch: newBatch(), story: id }]);
+  flushProgress();
+}
+addEventListener('pagehide', () => flushProgress(true));
+addEventListener('online', () => flushProgress());
 
 function switchUser(id) {
   try { if (id) localStorage.setItem('rs.uid', id); else localStorage.removeItem('rs.uid'); } catch {}
+  if (arrival) history.replaceState(null, '', arrival);   // 重新載入後還要再處理一次邀請或分享連結
   location.reload();
 }
 async function account() {
@@ -428,6 +453,7 @@ async function account() {
   $('meName').textContent = `登入中：${me.user.name}${admin ? '（管理員）' : ''}`;
   $('uWhere').textContent = '記在你的帳號';
   $('adminBox').hidden = !admin; if (admin) drawMembers(me.user.id);
+  await flushProgress();   // 先補送上次沒送成的，再讀伺服器的數字
   let s = await api('state');
   const read = k => { try { return JSON.parse(localStorage.getItem('rs.' + k)); } catch { return null; } };
   if (!Object.keys(s.history).length && !Object.keys(s.done).length) {   // 第一次登入：帶上訪客紀錄
@@ -439,6 +465,10 @@ async function account() {
   if (!s.prefs.prefs) {   // 新帳號沿用這台裝置目前的外觀和顯示設定
     Object.assign(prefs, read('prefs') || {});
     for (const k of ['theme', 'accent']) if (read(k) != null) store.set(k, read(k));
+  }
+  for (const x of store.get('outbox', [])) {   // 還是送不出去的，先加在畫面上
+    if (x.story) s.done[x.story] = (s.done[x.story] || 0) + 1;
+    else s.history[x.day] = (s.history[x.day] || 0) + x.sentences;
   }
   store.set('history', s.history); store.set('today', { date: today(), n: s.history[today()] || 0 });
   Object.assign(done, s.done); store.set('done', done);
@@ -459,14 +489,14 @@ async function drawMembers(self) {
     return li;
   }));
 }
-const who = async (path, body, then) => { await api(path, body); if (then) history.replaceState(null, '', then); await account(); };   // 身分改變會重新載入
+const who = async (path, body, then) => { await api(path, body); arrival = ''; if (then) history.replaceState(null, '', then); await account(); };   // 身分改變會重新載入
 submit('signin', () => who('login', { name: $('inName').value, password: $('inPass').value }, '#story'), 'accMsg');
 submit('signup', async () => {
   if ($('upPass').value !== $('upPass2').value) throw new Error('兩次密碼不一樣');
   await who('register', { invite: $('upCode').value, name: $('upName').value, password: $('upPass').value }, '#story');
 }, 'accMsg');
 submit('chpw', async () => { await api('password', { old: $('oldPass').value, new: $('newPass').value }); $('chpw').reset(); $('accMsg').textContent = '密碼已更新，其他裝置已登出。'; }, 'accMsg');
-$('signout').onclick = async () => { flushSentences(); await who('logout', {}); };
+$('signout').onclick = async () => { await flushProgress(); await who('logout', {}); };
 $('mkInvite').onclick = async () => {
   try {
     const r = await api('invite', {});

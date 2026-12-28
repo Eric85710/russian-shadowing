@@ -1,5 +1,5 @@
 """帳號與權限：啟動一個真的伺服器（不連任何 AI）。執行：python3 -m unittest discover tests"""
-import http.client, json, os, sys, tempfile, threading, unittest
+import collections, http.client, json, os, sqlite3, sys, tempfile, threading, unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -132,6 +132,68 @@ class Accounts(unittest.TestCase):
             self.assertEqual(self.call("/api/login", {"name": "爸爸", "password": "nope"})[0], 401)
         self.assertEqual(self.call("/api/login", {"name": "爸爸", "password": "admin-pass-1"})[0], 429)
         self.assertEqual(self.call("/api/login", {"name": "爸爸", "password": "admin-pass-1"}, ip="10.0.0.2")[0], 200)
+
+    def bad_login(self, name="爸爸", ip="10.0.0.1"):
+        return self.call("/api/login", {"name": name, "password": "nope"}, ip=ip)[0]
+
+    def test_lockout_holds_for_simultaneous_logins(self):
+        results, real = [], userdb.verify
+        gate = threading.Barrier(5)   # 放行的 5 個都停在驗證裡，其他的必須已經被擋下
+
+        def slow(*args):
+            gate.wait(10)
+            return real(*args)
+        userdb.verify = slow
+        self.addCleanup(setattr, userdb, "verify", real)
+        threads = [threading.Thread(target=lambda: results.append(self.bad_login())) for _ in range(20)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(collections.Counter(results), {401: 5, 429: 15})
+
+    def test_lockout_per_account_when_ip_changes(self):
+        got = [self.bad_login(ip=f"10.1.0.{i}") for i in range(25)]
+        self.assertEqual(got, [401] * 20 + [429] * 5)
+        self.assertEqual(self.bad_login("someone", ip="10.1.0.99"), 401)   # 不影響其他帳號
+
+    def test_successful_logins_do_not_count(self):
+        for _ in range(4):
+            self.bad_login()
+        for _ in range(8):
+            self.login()
+        self.assertEqual(self.bad_login(), 401)
+        self.assertEqual(self.bad_login(), 429)
+
+    def test_resent_progress_counts_once(self):
+        kid, _ = self.member()
+        dad, story = self.login(), "2026-01-01-aaaaaaaa"
+        one, two = {"batch": "a" * 24, "day": "2026-01-02", "sentences": 3}, {"batch": "b" * 24, "story": story}
+        for body in (one, one, two, two, {**one, "batch": "c" * 24}):
+            self.assertEqual(self.call("/api/progress", body, kid)[0], 200)
+        self.call("/api/progress", one, dad)   # 別人用到相同編號也各算各的
+        state = self.call("/api/state", cookie=kid)[1]
+        self.assertEqual((state["history"], state["done"]), ({"2026-01-02": 6}, {story: 1}))
+        self.assertEqual(self.call("/api/state", cookie=dad)[1]["history"], {"2026-01-02": 3})
+
+    def test_user_ids_are_never_reused(self):
+        first = userdb.create_user("kid", "long-enough")
+        userdb.delete_user(first)
+        self.assertGreater(userdb.create_user("kid2", "long-enough"), first)
+
+    def test_existing_database_is_upgraded(self):
+        path = Path(self.tmp.name) / "old.db"
+        con = sqlite3.connect(path)
+        con.executescript("""CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            salt BLOB NOT NULL, pw BLOB NOT NULL, role TEXT NOT NULL, prefs TEXT NOT NULL DEFAULT '{}',
+            created INTEGER NOT NULL);
+            INSERT INTO users VALUES(1,'dad',x'00',x'00','admin','{}',0),(2,'kid',x'00',x'00','member','{}',0);""")
+        con.close()
+        userdb.PATH = path
+        userdb.delete_user(2)
+        self.assertEqual(userdb.create_user("kid2", "long-enough"), 3)
+        userdb.record(1, "2026-01-02", 2, batch="a" * 24)
+        self.assertEqual(userdb.load_state(1)["history"], {"2026-01-02": 2})
 
     def test_nothing_secret_stored_in_plain_text(self):
         cookie = self.login()

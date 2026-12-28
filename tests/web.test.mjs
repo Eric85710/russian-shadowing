@@ -1,0 +1,140 @@
+// 在假的瀏覽器環境裡執行真正的 web/app.js。執行：node --test tests/web.test.mjs
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const code = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+const A = '2026-01-02-aaaaaaaa', B = '2026-01-01-bbbbbbbb';
+const LIST = [A, B].map(id => ({ id, title: id, title_zh: '', level: 'A0' }));
+
+/* 什麼都接受的假元素：設定過的屬性會記住，其他都是空的 */
+function node() {
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k === Symbol.iterator) return () => [][Symbol.iterator]();
+      if (k === Symbol.toPrimitive) return () => '';
+      if (typeof k === 'symbol' || k === 'then') return undefined;
+      if (!Object.hasOwn(t, k) || k === 'name' || k === 'length') return t[k] = node();
+      return t[k];
+    },
+    set(t, k, v) { Object.defineProperty(t, k, { value: v, writable: true, configurable: true }); return true; },
+    apply: () => node(),
+  });
+}
+
+/* server 記住同一批只算一次，和 userdb.record 一樣 */
+const makeServer = user => ({ user, online: true, loseReply: false, seen: new Set(), history: {}, done: {}, posts: 0 });
+
+function open(server, storage, hash = '') {
+  const els = { genre: node() }, timers = [], page = { reloaded: false, els, timers };
+  els.genre.value = 'story';
+  const location = { hash, origin: 'http://x', pathname: '/', reload() { page.reloaded = true; } };
+  const reply = data => ({ ok: true, json: async () => structuredClone(data), blob: async () => ({}) });
+  async function fetch(url, opts) {
+    if (!server.online) throw new TypeError('offline');
+    if (url === 'library/index.json') return reply(LIST);
+    if (url.startsWith('library/')) return reply({ id: url.split('/')[1], title: url.split('/')[1], sentences: [{ ru: 'дом', zh: 'x', start: 0, end: 1 }] });
+    if (url === 'api/me') return reply({ user: server.user, accounts: true });
+    if (url === 'api/state') return reply({ prefs: { prefs: {} }, history: server.history, done: server.done });
+    if (url === 'api/progress') {
+      const x = JSON.parse(opts.body); server.posts++;
+      if (!server.seen.has(x.batch)) {
+        server.seen.add(x.batch);
+        if (x.sentences) server.history[x.day] = (server.history[x.day] || 0) + x.sentences;
+        if (x.story) server.done[x.story] = (server.done[x.story] || 0) + 1;
+      }
+      if (server.loseReply) throw new TypeError('connection lost');
+      return reply({});
+    }
+    if (url === 'api/status') return reply({ configured: true, unlocked: !!server.user, left: 1, schedule: {}, job: null });
+    return reply([]);
+  }
+  const context = vm.createContext({
+    document: Object.assign(node(), { getElementById: id => els[id] ??= node(), querySelectorAll: () => [], querySelector: node, createElement: node }),
+    localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)), removeItem: k => storage.delete(k) },
+    location, history: { replaceState(_, __, url) { location.hash = url.slice(url.indexOf('#')); } },
+    navigator: {}, crypto, fetch, structuredClone, console,
+    Audio: node, URL: { createObjectURL: () => '', revokeObjectURL() {} },
+    matchMedia: () => ({ matches: true }), getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    IntersectionObserver: class { observe() {} }, ResizeObserver: class { observe() {} },
+    requestAnimationFrame() {}, addEventListener() {}, scrollTo() {}, confirm: () => true,
+    setInterval() {}, clearTimeout() {}, setTimeout: f => timers.push(f),
+  });
+  vm.runInContext(code, context);
+  page.run = js => vm.runInContext(js, context);
+  page.hash = () => location.hash;
+  return page;
+}
+const settle = () => new Promise(r => setTimeout(r, 30));
+/* 開頁面；程式要求重新載入時就用當下的網址再開一次 */
+async function visit(server, storage, hash) {
+  for (let i = 0; i < 3; i++) {
+    const page = open(server, storage, hash);
+    await settle();
+    if (!page.reloaded) return page;
+    hash = page.hash();
+  }
+  assert.fail('頁面一直重新載入');
+}
+const outbox = storage => JSON.parse(storage.get('rs.u1.outbox') || '[]');
+const total = o => Object.values(o).reduce((s, n) => s + n, 0);
+const member = () => new Map([['rs.uid', '1']]);
+
+for (const [name, storage] of [['新裝置', () => new Map()], ['登入過期', member]]) {
+  test(`邀請連結：${name}`, async () => {
+    const page = await visit(makeServer(null), storage(), '#register=CODE');
+    assert.equal(page.els.upCode.value, 'CODE');
+    assert.equal(page.hash(), '#account');   // 邀請碼不留在網址列
+  });
+  test(`分享連結：${name}`, async () => {
+    const page = await visit(makeServer(null), storage(), '#s=' + B);
+    assert.equal(page.els.title.textContent, B);
+    assert.equal(page.hash(), '#story');
+  });
+}
+
+test('已登入但瀏覽器沒記錄時，分享連結也有效', async () => {
+  const page = await visit(makeServer({ id: 1, name: 'kid', role: 'member' }), new Map(), '#s=' + B);
+  assert.equal(page.els.title.textContent, B);
+});
+
+test('斷線時的紀錄會留著，下次開頁面補送', async () => {
+  const server = makeServer({ id: 1, name: 'kid', role: 'member' }), storage = member();
+  let page = await visit(server, storage);
+  server.online = false;
+  page.run('countToday(1); countToday(1)');
+  await page.run('flushProgress()');
+  page.run('countToday(1)');
+  page.run(`pushListen('${A}')`);
+  await settle();
+  assert.equal(total(server.history), 0);
+  assert.equal(outbox(storage).reduce((s, x) => s + (x.sentences || 0), 0), 3);
+  server.online = true;
+  page = await visit(server, storage);
+  assert.equal(total(server.history), 3);
+  assert.deepEqual(server.done, { [A]: 1 });
+  assert.deepEqual(outbox(storage), []);
+  assert.equal(page.run('store.get("today").n'), 3);
+});
+
+test('伺服器收到但回應遺失，重送不會重複計算', async () => {
+  const server = makeServer({ id: 1, name: 'kid', role: 'member' }), storage = member();
+  const page = await visit(server, storage);
+  server.loseReply = true;
+  page.run('countToday(2)');
+  await page.run('flushProgress()');
+  page.run('countToday(1)');   // 送出過的那批不能再改，要另開一批
+  server.loseReply = false;
+  await page.run('flushProgress()');
+  assert.equal(server.posts, 3);
+  assert.equal(total(server.history), 3);
+  assert.deepEqual(outbox(storage), []);
+});
+
+test('訪客的紀錄不會送到伺服器', async () => {
+  const server = makeServer(null), storage = new Map(), page = await visit(server, storage);
+  page.run(`countToday(1); pushListen('${A}')`);
+  await page.run('flushProgress()');
+  assert.equal(server.posts, 0);
+});

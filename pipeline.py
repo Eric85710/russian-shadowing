@@ -5,11 +5,16 @@
   python3 pipeline.py generate --level A0    用 AI 產一篇（見 README）
   python3 pipeline.py retime                重新合成現有故事的音訊與逐字時間（不用 Claude）
 """
-import argparse, asyncio, datetime, difflib, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, asyncio, contextlib, datetime, difflib, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 import unicodedata
 from pathlib import Path
 
 import providers
+
+try:
+    import fcntl
+except ImportError:   # Windows 只用來開發，沒有兩個容器同時寫的情況
+    fcntl = None
 
 ROOT = Path(__file__).resolve().parent
 LIB = Path(os.environ.get("RU_LIBRARY", ROOT / "library"))
@@ -38,6 +43,15 @@ def validate(story):
 def load_index():
     f = LIB / "index.json"
     return json.loads(f.read_text("utf-8")) if f.exists() else []
+
+@contextlib.contextmanager
+def library_lock():
+    """worker 和手動的 gen 是兩個容器，改故事清單時要排隊，才不會互相蓋掉。"""
+    LIB.mkdir(parents=True, exist_ok=True)
+    with open(LIB / ".lock", "w") as f:
+        if fcntl:
+            fcntl.flock(f, fcntl.LOCK_EX)
+        yield
 
 def write_json(path, data):
     tmp = path.with_suffix(".tmp")
@@ -144,11 +158,10 @@ async def retime():
         print(f"已更新：{e['id']} {e['title']}")
 
 async def build(story, voice, rate, progress=None):
-    """逐句合成再串接，時間軸由實際音檔長度算出。"""
+    """逐句合成再串接，時間軸由實際音檔長度算出。回傳故事編號；重複時回傳 None。"""
     validate(story)
     key = digest(story["sentences"])
-    index = load_index()
-    if any(e["sha256"] == key for e in index):
+    if any(e["sha256"] == key for e in load_index()):
         print(f"略過（重複）：{story['title']}"); return
     date = datetime.date.today().isoformat()
     sid = f"{date}-{key[:8]}"
@@ -162,12 +175,17 @@ async def build(story, voice, rate, progress=None):
         (out / "story.md").write_text(f"# {story['title']}\n\n" + "".join(
             f"{s['ru']}\n> {s['zh']}\n\n" for s in sents), "utf-8")
         (out / "subtitles.srt").write_text(srt(sents), "utf-8")
-        shutil.rmtree(LIB / sid, ignore_errors=True)
-        out.rename(LIB / sid)
-    index.insert(0, {"id": sid, "title": story["title"], "title_zh": story.get("title_zh", ""),
-                     "level": story.get("level", ""), "sha256": key})
-    write_json(LIB / "index.json", index)
+        with library_lock():
+            index = load_index()   # 合成要好幾分鐘，期間清單可能變了，重新讀
+            if any(e["sha256"] == key for e in index):
+                print(f"略過（重複）：{story['title']}"); return
+            shutil.rmtree(LIB / sid, ignore_errors=True)
+            out.rename(LIB / sid)
+            index.insert(0, {"id": sid, "title": story["title"], "title_zh": story.get("title_zh", ""),
+                             "level": story.get("level", ""), "sha256": key})
+            write_json(LIB / "index.json", index)
     print(f"完成：{sid} {story['title']}")
+    return sid
 
 PROMPT = """You write graded Russian reading for a Traditional Chinese speaker (Taiwan) who is a beginner.
 Level: {level}. A0 = 6 sentences of 2-5 words; A1 = 8 sentences of 3-8 words; A2 = 10 sentences.

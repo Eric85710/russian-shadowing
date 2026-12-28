@@ -19,6 +19,12 @@ def cost(genre, level):
     return 3 if genre != "story" or level in ("B1", "B2", "C1") else 1
 
 
+def used_on(state, day):
+    """state.json 裡記的某一天已用額度。"""
+    today = state.get("today") or {}
+    return today.get("count", 0) if today.get("date") == day else 0
+
+
 def read_json(path, default):
     try:
         return json.loads(path.read_text("utf-8"))

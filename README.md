@@ -36,7 +36,7 @@ word-by-word highlighting. Source-available for noncommercial use.*
 - 故事庫和每日產文額度全家共用。
 - 也能在終端機管理：`./add-user.sh 名稱 --admin` 建立帳號，`./add-user.sh --passwd 名稱` 重設忘記的密碼。
 - 資料在 `userdata/users.db`，只掛給網頁容器。密碼以 scrypt 雜湊儲存；
-  登入權杖和邀請碼只存雜湊。備份這個資料夾就備份了所有帳號。
+  登入權杖和邀請碼只存雜湊。十分鐘內同一來源錯 5 次、或同一帳號錯 20 次就先擋下。備份這個資料夾就備份了所有帳號。
 
 ### 從舊版升級
 以前的單一管理密碼（`admin.env`、`set-password.sh`）已移除。`git pull` 後執行 `docker compose up -d --build`，
@@ -63,6 +63,7 @@ word-by-word highlighting. Source-available for noncommercial use.*
 - 預設要登入才能產文。`OPEN_ACCESS=1` 會讓未登入的訪客也能產文、刪除、改排程，不建議公開網站使用。
 - 主題文字會送進 AI。`codex` 和 `antigravity` 是有工具能力的代理程式，可能被惡意主題誘導去讀容器裡的檔案
   或環境變數（包括它自己的金鑰）。這兩種不要開 `OPEN_ACCESS`，邀請碼也只給信任的人。
+- 反向代理要用真正的來源位址覆寫 `X-Real-IP`（Nginx：`proxy_set_header X-Real-IP $remote_addr;`），登入錯誤次數才會照來源分開算。
 - 網頁容器拿不到任何 AI 金鑰；產文在沒有對外連接埠的 worker 容器裡執行。
 
 ## 注意事項
@@ -71,7 +72,7 @@ word-by-word highlighting. Source-available for noncommercial use.*
 - 用訂閱帳號的 CLI 時，請自行遵守該服務的使用條款。
 
 ## 開發
-    python3 -m unittest discover tests
+    python3 -m unittest discover tests    # 有裝 Node.js 時會一併測試網頁程式
 
 ## 授權
 [PolyForm Noncommercial 1.0.0](LICENSE)：可自由使用、修改、散布，但**不得用於商業用途**。

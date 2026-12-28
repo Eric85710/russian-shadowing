@@ -10,6 +10,8 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:8765:8765"
+    environment:
+      MAX_PER_DAY: ${MAX_PER_DAY:-10}   # 和 worker 用同一個額度
     volumes:
       - ./library:/app/library:ro
       - ./data:/app/data

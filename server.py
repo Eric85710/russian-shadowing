@@ -7,10 +7,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import userdb
 from common import (CLOCK, DATA, GENRES, LEVELS, LIB, MAX_PER_DAY, ROOT, STORY_ID, VOICES,
-                    cost, enqueue, pending, read_json, write_json)
+                    cost, enqueue, pending, read_json, used_on, write_json)
 
 OPEN_ACCESS = os.environ.get("OPEN_ACCESS") == "1"  # 不用登入，任何訪客都能產文、刪除、改排程
 DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+BATCH = re.compile(r"[0-9a-f]{24}")
+WINDOW, PER_IP, PER_NAME = 600, 5, 20   # 十分鐘內可以錯幾次；帳號那層擋得住換 IP 或偽造來源的人
 STATIC = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
           "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
 STORY_FILES = {"meta.json": "application/json", "audio.mp3": "audio/mpeg",
@@ -21,8 +23,7 @@ failures, lock = {}, threading.Lock()
 
 
 def used_today():
-    today = read_json(DATA / "state.json", {}).get("today", {})
-    return today.get("count", 0) if today.get("date") == datetime.date.today().isoformat() else 0
+    return used_on(read_json(DATA / "state.json", {}), datetime.date.today().isoformat())
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -159,16 +160,30 @@ class Handler(BaseHTTPRequestHandler):
     def client(self):
         return self.headers.get("X-Real-IP") or self.client_address[0]
 
-    def throttled(self):
-        """同一來源十分鐘內錯 5 次就先擋下。"""
+    def attempt(self, name=None):
+        """驗證前先記一次失敗，同時送出再多次也不會超過上限；成功後用 forgive 扣回。
+        已達上限時回傳 None。"""
+        limits = {("ip", self.client()): PER_IP}
+        if name is not None:
+            limits["name", name[:20].lower()] = PER_NAME
+        now = time.time()
         with lock:
-            recent = [t for t in failures.get(self.client(), []) if t > time.time() - 600]
-            failures[self.client()] = recent
-        return len(recent) >= 5
+            for key in list(failures):
+                failures[key] = [t for t in failures[key] if t > now - WINDOW]
+                if not failures[key]:
+                    del failures[key]
+            if any(len(failures.get(key, ())) >= most for key, most in limits.items()):
+                return None
+            for key in limits:
+                failures.setdefault(key, []).append(now)
+        return now, tuple(limits)
 
-    def failed(self):
+    def forgive(self, attempt):
+        now, keys = attempt
         with lock:
-            failures.setdefault(self.client(), []).append(time.time())
+            for key in keys:
+                if now in failures.get(key, ()):
+                    failures[key].remove(now)
 
     def signed_in(self, uid):
         secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
@@ -176,22 +191,25 @@ class Handler(BaseHTTPRequestHandler):
                                      f"SameSite=Strict; Max-Age={userdb.SESSION_DAYS * 86400}{secure}")])
 
     def login(self, body):
-        if self.throttled():
+        name = str(body.get("name", ""))
+        attempt = self.attempt(name)
+        if not attempt:
             return self.error(429, "錯太多次，請十分鐘後再試")
-        uid = userdb.verify(str(body.get("name", "")), str(body.get("password", "")))
+        uid = userdb.verify(name, str(body.get("password", "")))
         if uid is None:
-            self.failed()
             return self.error(401, "名稱或密碼不對")
+        self.forgive(attempt)
         self.signed_in(uid)
 
     def register(self, body):
-        if self.throttled():
+        attempt = self.attempt()
+        if not attempt:
             return self.error(429, "錯太多次，請十分鐘後再試")
         try:
             uid = userdb.register(str(body.get("name", "")), str(body.get("password", "")), str(body.get("invite", "")))
         except userdb.Problem as e:
-            self.failed()
             return self.error(400, str(e))
+        self.forgive(attempt)
         self.signed_in(uid)
 
     def logout(self, body):
@@ -199,11 +217,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, {}, headers=[("Set-Cookie", "rs=; Path=/; Max-Age=0")])
 
     def password(self, body, user):
-        if self.throttled():
+        attempt = self.attempt(user["name"])
+        if not attempt:
             return self.error(429, "錯太多次，請十分鐘後再試")
         if userdb.verify(user["name"], str(body.get("old", ""))) is None:
-            self.failed()
             return self.error(401, "目前的密碼不對")
+        self.forgive(attempt)
         try:
             userdb.set_password(user["id"], str(body.get("new", "")))
         except userdb.Problem as e:
@@ -212,10 +231,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def progress(self, body, user):
         day, count, story = str(body.get("day", "")), body.get("sentences", 0), str(body.get("story", ""))
-        if DAY.fullmatch(day) and type(count) is int and 0 < count <= 1000:
-            userdb.add_sentences(user["id"], day, count)
-        if STORY_ID.match(story):
-            userdb.add_listen(user["id"], story)
+        if not DAY.fullmatch(day) or type(count) is not int or not 0 < count <= 1000:
+            count = 0
+        batch = str(body.get("batch", ""))
+        userdb.record(user["id"], day, count, story if STORY_ID.match(story) else None,
+                      batch if BATCH.fullmatch(batch) else None)
         self.send(200, {})
 
     def prefs(self, body, user):

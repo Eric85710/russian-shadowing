@@ -3,16 +3,15 @@
 import asyncio, datetime, time
 
 import pipeline, providers
-from common import DATA, LIB, REQUESTS, VOICES, cost, enqueue, pending, read_json, write_json
+from common import DATA, LIB, MAX_PER_DAY, REQUESTS, VOICES, cost, enqueue, pending, read_json, used_on, write_json
 
 STATE = DATA / "state.json"
 
 
 def generate(req, state):
     today = datetime.date.today().isoformat()
-    count = state["today"]["count"] if state.get("today", {}).get("date") == today else 0
     genre = req.get("genre", "story")
-    state["today"] = {"date": today, "count": count + cost(genre, req["level"])}
+    state["today"] = {"date": today, "count": used_on(state, today) + cost(genre, req["level"])}
     started, used = time.time(), {}
     job = state["job"] = {"status": "running", "level": req["level"], "topic": req["topic"], "started": started}
 
@@ -22,7 +21,6 @@ def generate(req, state):
 
     report("writing")
     try:
-        before = {e["id"] for e in pipeline.load_index()}
         for attempt in (1, 2):
             pipeline.last_usage.clear()
             try:
@@ -40,11 +38,10 @@ def generate(req, state):
             except ValueError:
                 if attempt == 2:
                     raise
-        asyncio.run(pipeline.build(story, VOICES[req["voice"]], "-10%", report))
-        new = [e for e in pipeline.load_index() if e["id"] not in before]
-        if not new:
+        sid = asyncio.run(pipeline.build(story, VOICES[req["voice"]], "-10%", report))
+        if not sid:
             raise ValueError("這篇和舊故事重複，請再試一次")
-        job.update(status="done", story_id=new[0]["id"], title=new[0]["title"])
+        job.update(status="done", story_id=sid, title=story["title"])
     except (Exception, SystemExit) as e:
         print("產文失敗：", e)
         job.update(status="failed", error=str(e)[:300])
@@ -58,14 +55,15 @@ def generate(req, state):
 
 def delete(sid):
     """移到 library/.trash，不直接刪除。"""
-    index = pipeline.load_index()
-    if not any(e["id"] == sid for e in index):
-        return
-    write_json(LIB / "index.json", [e for e in index if e["id"] != sid])
-    trash = LIB / ".trash"
-    trash.mkdir(exist_ok=True)
-    if (LIB / sid).is_dir():
-        (LIB / sid).rename(trash / f"{sid}-{int(time.time())}")
+    with pipeline.library_lock():
+        index = pipeline.load_index()
+        if not any(e["id"] == sid for e in index):
+            return
+        write_json(LIB / "index.json", [e for e in index if e["id"] != sid])
+        trash = LIB / ".trash"
+        trash.mkdir(exist_ok=True)
+        if (LIB / sid).is_dir():
+            (LIB / sid).rename(trash / f"{sid}-{int(time.time())}")
 
 
 def schedule(state):
@@ -81,6 +79,9 @@ def schedule(state):
             and not pending("generate"):
         state["last_auto"] = today
         write_json(STATE, state)
+        if used_on(state, today) + cost("story", plan["level"]) > MAX_PER_DAY:
+            print("今天的額度用完了，略過自動產生")
+            return
         enqueue({"type": "generate", "level": plan["level"], "voice": "female",
                  "topic": "daily life"})
 

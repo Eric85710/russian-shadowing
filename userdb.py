@@ -13,7 +13,7 @@ from pathlib import Path
 PATH = Path(os.environ.get("RU_USERDB", Path(__file__).resolve().parent / "userdata" / "users.db"))
 NAME = re.compile(r"^[\w\u4e00-\u9fff-]{2,20}$")
 MIN_PASSWORD, MAX_PASSWORD = 8, 128
-SESSION_DAYS, INVITE_DAYS = 30, 7
+SESSION_DAYS, INVITE_DAYS, BATCH_DAYS = 30, 7, 90
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, salt BLOB NOT NULL, pw BLOB NOT NULL,
@@ -32,6 +32,13 @@ CREATE TABLE IF NOT EXISTS listens(
 CREATE TABLE IF NOT EXISTS shares(
   story TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created INTEGER NOT NULL
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS batches(
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, id TEXT NOT NULL, created INTEGER NOT NULL,
+  PRIMARY KEY(user_id, id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS retired(id INTEGER PRIMARY KEY);
+CREATE TRIGGER IF NOT EXISTS users_retire AFTER DELETE ON users BEGIN
+  INSERT OR IGNORE INTO retired VALUES(old.id);
+END;
 """
 local = threading.local()
 ready, setup = set(), threading.Lock()   # 建表每個檔案只做一次
@@ -86,7 +93,9 @@ def create_user(name, password, role="member"):
     check_password(password)
     salt = secrets.token_bytes(16)
     try:
-        return db().execute("INSERT INTO users(name, salt, pw, role, created) VALUES(?,?,?,?,?)",
+        # 編號不重複使用：瀏覽器用編號分開存各人的紀錄，新成員不能接到前一位的
+        return db().execute("INSERT INTO users(id, name, salt, pw, role, created) VALUES((SELECT MAX(id) + 1 FROM "
+                            "(SELECT id FROM users UNION ALL SELECT id FROM retired)),?,?,?,?,?)",
                             (name, salt, scrypt(password, salt), role, int(time.time()))).lastrowid
     except sqlite3.IntegrityError:
         raise Problem("這個名稱已經有人用了")
@@ -133,6 +142,7 @@ def set_password(uid, password):
 def start_session(uid):
     token = secrets.token_urlsafe(32)
     db().execute("DELETE FROM sessions WHERE expires<=?", (time.time(),))
+    db().execute("DELETE FROM batches WHERE created<=?", (time.time() - BATCH_DAYS * 86400,))
     db().execute("INSERT INTO sessions VALUES(?,?,?)", (digest(token), uid, int(time.time()) + SESSION_DAYS * 86400))
     return token
 
@@ -178,6 +188,22 @@ def add_sentences(uid, day, count):
 def add_listen(uid, story, times=1):
     db().execute("INSERT INTO listens VALUES(?,?,?) ON CONFLICT DO UPDATE SET times=times+excluded.times",
                  (uid, story, times))
+
+
+def record(uid, day, count, story=None, batch=None):
+    """記一批跟讀紀錄。瀏覽器沒收到回應時會用同一個 batch 重送，同一批只算一次。"""
+    con = db()
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        if not batch or con.execute("INSERT OR IGNORE INTO batches VALUES(?,?,?)", (uid, batch, int(time.time()))).rowcount:
+            if count:
+                add_sentences(uid, day, count)
+            if story:
+                add_listen(uid, story)
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
 
 
 def add_share(uid, story):
