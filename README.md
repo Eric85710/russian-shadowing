@@ -5,6 +5,8 @@
 *Self-hosted Russian shadowing practice for Traditional Chinese speakers: AI-written graded texts, TTS audio,
 word-by-word highlighting. Source-available for noncommercial use.*
 
+![俄文跟讀的故事頁：目前句子、播放控制與全文](docs/screenshot.webp)
+
 ## 功能
 - A0–A2 分級短故事，B1–C1 長文；時事分析與技術文章會上網搜尋並附來源
 - 逐句合成語音，念到哪個單字就亮哪個字
