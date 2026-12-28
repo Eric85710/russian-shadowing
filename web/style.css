@@ -269,13 +269,32 @@ select,input{transition:border-color .2s var(--ease),background-color .25s var(-
 .nav a[aria-current]{background:transparent}
 .seg .ink{border-radius:24px}
 
-/* 換頁：卡片由下往上進場。手機的播放控制列固定在底部，不做位移 */
-.view:not([hidden]) .card:not(.controls){animation:page-in .5s var(--ease-enter) backwards}
-.view:not([hidden]) .tiles .card:nth-child(2){animation-delay:40ms}
-.view:not([hidden]) .tiles .card:nth-child(3){animation-delay:80ms}
-.view:not([hidden]) .tiles .card:nth-child(4){animation-delay:120ms}
-@media (min-width:601px) and (min-height:501px){.view:not([hidden]) .controls{animation:page-in .5s var(--ease-enter) backwards}}
-@keyframes page-in{from{opacity:0;translate:0 32px}}
+/* 換頁：卡片像積木從上面落下，最底下的先落地，再一塊塊往上疊。--i 是落下的順序，
+   --squash 是落地時壓扁的比例（很高的卡片要少壓一點）。手機的播放控制列固定在底部，不參加 */
+.view:not([hidden]) .card:not(.controls){animation:stack .56s calc(var(--i,0)*70ms) backwards;transform-origin:bottom}
+@media (min-width:601px) and (min-height:501px){.view:not([hidden]) .controls{animation:stack .56s calc(var(--i,0)*70ms) backwards;transform-origin:bottom}}
+.board>:nth-last-child(2){--i:1}
+.board>:nth-last-child(3){--i:2}
+.board>.controls{--i:3}
+.board>.hero{--i:4}
+.page>:nth-last-child(2){--i:1}
+.page>:nth-last-child(3){--i:2}
+.page>:nth-last-child(4){--i:3}
+.tiles>:nth-child(3){--i:3}
+.tiles>:nth-child(4){--i:3.5}
+.tiles>:nth-child(1){--i:4.5}
+.tiles>:nth-child(2){--i:5}
+#view-usage>:nth-child(2){--i:6}
+.library,.board>:last-child{--squash:.992}
+@media (max-width:600px){.library{--i:5;--squash:.96}}
+@keyframes stack{
+  0%{opacity:0;translate:0 -140px;animation-timing-function:cubic-bezier(.5,0,.9,.6)}
+  30%{opacity:1}
+  50%{translate:0 0;scale:1;animation-timing-function:ease-out}
+  64%{translate:0 0;scale:1.008 var(--squash,.95);animation-timing-function:ease-in-out}
+  82%{translate:0 -5px;scale:1;animation-timing-function:ease-in}
+  100%{translate:0 0;scale:1}
+}
 
 .word,.now .zh{transition:background-color .2s var(--ease),filter .4s var(--ease)}
 .timeline button{transition:scale .4s var(--spring),box-shadow .25s var(--ease)}
