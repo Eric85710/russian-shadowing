@@ -163,6 +163,22 @@ async def render(sentences, voice, rate, td, out, progress=None):
     ffmpeg("-f", "concat", "-safe", 0, "-i", td / "list.txt", "-b:a", "64k", out)
     return sents
 
+def length(sentences):
+    """整篇的秒數，存在故事清單裡，用量頁就不必打開每一篇。"""
+    return round(sentences[-1]["end"], 1)
+
+def fill_seconds():
+    """舊故事的清單沒有秒數，補上一次。"""
+    with library_lock():
+        index, changed = load_index(), False
+        for e in index:
+            meta = LIB / e["id"] / "meta.json"
+            if "seconds" not in e and meta.is_file():
+                e["seconds"] = length(json.loads(meta.read_text("utf-8"))["sentences"])
+                changed = True
+        if changed:
+            write_json(LIB / "index.json", index)
+
 async def retime():
     """用原本的聲音和語速重新合成每一篇，讓舊故事也有逐字時間。"""
     for e in load_index():
@@ -174,6 +190,12 @@ async def retime():
             (td / "audio.mp3").replace(d / "audio.mp3")
         write_json(d / "meta.json", meta)
         (d / "subtitles.srt").write_text(srt(meta["sentences"]), "utf-8")
+        with library_lock():
+            index = load_index()
+            for x in index:
+                if x["id"] == e["id"]:
+                    x["seconds"] = length(meta["sentences"])
+            write_json(LIB / "index.json", index)
         print(f"已更新：{e['id']} {e['title']}")
 
 async def build(story, voice, rate, progress=None):
@@ -201,7 +223,7 @@ async def build(story, voice, rate, progress=None):
             shutil.rmtree(LIB / sid, ignore_errors=True)
             out.rename(LIB / sid)
             index.insert(0, {"id": sid, "title": story["title"], "title_zh": story.get("title_zh", ""),
-                             "level": story.get("level", ""), "sha256": key})
+                             "level": story.get("level", ""), "sha256": key, "seconds": length(sents)})
             write_json(LIB / "index.json", index)
     print(f"完成：{sid} {story['title']}")
     return sid

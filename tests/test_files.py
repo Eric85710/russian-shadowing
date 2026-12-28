@@ -1,5 +1,5 @@
 """公開檔案的快取與壓縮。執行：python3 -m unittest discover tests"""
-import gzip, http.client, json, sys, tempfile, threading, unittest
+import gzip, http.client, json, socket, sys, tempfile, threading, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -81,6 +81,33 @@ class Files(unittest.TestCase):
             r = con.getresponse()
             r.read()
             self.assertEqual((r.version, r.headers["Connection"], con.sock), (11, "close", None))
+
+    def test_hsts_only_over_https(self):
+        for path in ("/", "/api/me", "/nothing"):
+            self.assertIsNone(self.get(path)[2]["Strict-Transport-Security"])
+            self.assertEqual(self.get(path, X_Forwarded_Proto="https")[2]["Strict-Transport-Security"], "max-age=15552000")
+
+    def test_health(self):
+        logged = []
+        with mock.patch.object(server.Handler, "log_message", lambda *a: logged.append(a)):
+            self.assertEqual(self.get("/healthz")[:2], (200, b"ok"))
+            self.assertEqual(logged, [])
+            self.get("/api/me")
+            self.assertEqual(len(logged), 1)
+
+    def test_malformed_request_gets_an_answer(self):
+        with socket.create_connection(self.httpd.server_address, timeout=10) as s:
+            s.sendall(b"GET / x HTTP/1.1\r\n\r\n")
+            self.assertIn(b"400", s.recv(1000))
+
+    def test_usage_reads_lengths_from_the_index(self):
+        index = [{"id": f"2026-01-01-{i:08x}", "level": "A0", "seconds": 10.4} for i in range(3)]   # 沒有檔案也算得出來
+        (self.story / "meta.json").write_text(json.dumps({"sentences": [{"end": 5}]}))
+        index.append({"id": self.story.name, "level": "B1"})   # 還沒補上長度的舊故事
+        (self.lib / "index.json").write_text(json.dumps(index))
+        cookie = "rs=" + userdb.start_session(userdb.create_user("dad", "long-enough", "admin"))
+        usage = json.loads(self.get("/api/usage", Cookie=cookie)[1])
+        self.assertEqual((usage["seconds"], usage["levels"]), (36, {"A0": 3, "B1": 1}))
 
     def test_empty_library(self):
         self.assertEqual(self.get("/library/index.json")[1], b"[]")

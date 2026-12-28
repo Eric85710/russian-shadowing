@@ -1,5 +1,5 @@
 """排程額度與故事清單（不連 AI、不合成語音）。執行：python3 -m unittest discover tests"""
-import asyncio, contextlib, datetime, io, sys, tempfile, threading, time, unittest
+import asyncio, contextlib, datetime, io, os, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -25,7 +25,7 @@ class Worker(unittest.TestCase):
         for target, name, value in ((pipeline, "LIB", self.lib), (worker, "LIB", self.lib), (worker, "DATA", data),
                                     (worker, "STATE", data / "state.json"), (worker, "REQUESTS", self.requests),
                                     (common, "REQUESTS", self.requests), (worker, "MAX_PER_DAY", 10),
-                                    (pipeline, "render", silent)):
+                                    (worker, "ALIVE", Path(tmp.name) / "alive"), (pipeline, "render", silent)):
             patch = mock.patch.object(target, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -84,6 +84,38 @@ class Worker(unittest.TestCase):
             self.assertEqual(self.titles(), [])
         t.join(10)
         self.assertEqual(self.titles(), ["дом"])
+
+    def test_length_is_stored_and_filled_in_once(self):
+        asyncio.run(pipeline.build(story("дом"), "v", "r"))
+        index = pipeline.load_index()
+        self.assertEqual(index[0].pop("seconds"), 1)
+        index.append({"id": "2026-01-01-aaaaaaaa", "title": "檔案不見了"})
+        common.write_json(self.lib / "index.json", index)
+        pipeline.fill_seconds()
+        self.assertEqual([e.get("seconds") for e in pipeline.load_index()], [1, None])
+        with mock.patch.object(pipeline, "write_json", side_effect=AssertionError("不該再寫")):
+            pipeline.fill_seconds()
+
+    def test_retime_updates_length(self):
+        asyncio.run(pipeline.build(story("дом"), "v", "r"))
+
+        async def longer(sentences, voice, rate, td, out, progress=None):
+            out.write_bytes(b"x")
+            return [{**s, "start": 0, "end": 7.25} for s in sentences]
+        pipeline.render = longer
+        asyncio.run(pipeline.retime())
+        self.assertEqual(pipeline.load_index()[0]["seconds"], 7.2)
+
+    def test_health(self):
+        self.assertFalse(worker.healthy())
+        worker.step()
+        self.assertTrue(worker.healthy())
+        old = time.time() - 300
+        os.utime(worker.ALIVE, (old, old))
+        self.assertFalse(worker.healthy())
+        for started, ok in ((time.time() - 600, True), (time.time() - 7200, False)):   # 產文中；卡住了
+            common.write_json(worker.STATE, {"job": {"status": "running", "started": started}})
+            self.assertEqual(worker.healthy(), ok)
 
     def test_generate_reports_story_and_delete_removes_it(self):
         common.enqueue({"type": "generate", "level": "A0", "voice": "female", "topic": "x"})

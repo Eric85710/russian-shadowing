@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """背景工作：處理產文與刪除請求，並執行每日排程。沒有任何對外連接埠。"""
-import asyncio, datetime, time
+import asyncio, datetime, sys, tempfile, time
+from pathlib import Path
 
 import pipeline, providers
 from common import DATA, LIB, MAX_PER_DAY, REQUESTS, VOICES, cost, enqueue, pending, read_json, used_on, write_json
 
 STATE = DATA / "state.json"
+ALIVE = Path(tempfile.gettempdir()) / "worker-alive"   # 每輪更新一次，給健康檢查看
 
 
 def generate(req, state):
@@ -86,7 +88,16 @@ def schedule(state):
                  "topic": "daily life"})
 
 
+def healthy():
+    """主迴圈一分鐘內有動，或正在產文（最久的情況也不會超過一小時）。"""
+    job, now = read_json(STATE, {}).get("job") or {}, time.time()
+    if job.get("status") == "running" and now - job.get("started", now) < 3600:
+        return True
+    return ALIVE.exists() and now - ALIVE.stat().st_mtime < 60
+
+
 def step():
+    ALIVE.touch()
     state = read_json(STATE, {})
     schedule(state)
     for f in sorted(REQUESTS.glob("*.json")):
@@ -106,6 +117,8 @@ def step():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--check"]:
+        sys.exit(0 if healthy() else "背景服務沒有回應")
     REQUESTS.mkdir(parents=True, exist_ok=True)
     # 網頁容器沒有 .env，由這裡告訴它目前用哪個 AI、能不能上網搜尋
     write_json(DATA / "provider.json", {"name": providers.name(), "search": providers.can_search()})
@@ -113,6 +126,10 @@ if __name__ == "__main__":
     if state.get("job", {}).get("status") == "running":
         state["job"] = {"status": "failed", "error": "服務重新啟動，產生中斷，請再試一次"}
         write_json(STATE, state)
+    try:
+        pipeline.fill_seconds()
+    except Exception as e:   # 補不了也能正常運作，用量頁會改讀各篇檔案
+        print("補故事長度失敗：", e)
     while True:
         step()
         time.sleep(2)

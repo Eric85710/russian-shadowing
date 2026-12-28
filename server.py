@@ -51,6 +51,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", CSP)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        if self.https():   # 之後半年瀏覽器一律直接用 HTTPS 連這個網域
+            self.send_header("Strict-Transport-Security", "max-age=15552000")
         for k, v in headers:
             self.send_header(k, v)
         self.end_headers()
@@ -75,6 +77,13 @@ class Handler(BaseHTTPRequestHandler):
     def error(self, status, message):
         self.send(status, {"error": message})
 
+    def https(self):
+        return self.headers.get("X-Forwarded-Proto") == "https"
+
+    def log_request(self, code="-", size="-"):
+        if getattr(self, "path", "") != "/healthz" or code != 200:   # 健康檢查每 30 秒一次，正常時不記
+            super().log_request(code, size)
+
     def token(self):
         try:
             c = SimpleCookie(self.headers.get("Cookie", "")).get("rs")
@@ -98,6 +107,9 @@ class Handler(BaseHTTPRequestHandler):
         if path in STATIC:
             name, ctype = STATIC[path]
             return self.send_file((ROOT / "web" / name).read_bytes(), ctype)
+        if path == "/healthz":
+            userdb.has_users()   # 資料庫壞了就不會回 200
+            return self.send(200, b"ok", "text/plain")
         if path == "/api/me":
             user = self.user()
             return self.send(200, {"user": user, "accounts": userdb.has_users()})
@@ -146,7 +158,9 @@ class Handler(BaseHTTPRequestHandler):
         levels, seconds = {}, 0
         for e in read_json(LIB / "index.json", []):
             levels[e.get("level", "")] = levels.get(e.get("level", ""), 0) + 1
-            if STORY_ID.match(e.get("id", "")):
+            if "seconds" in e:
+                seconds += e["seconds"]
+            elif STORY_ID.match(e.get("id", "")):   # 背景服務還沒補上長度的舊故事
                 sentences = read_json(LIB / e["id"] / "meta.json", {}).get("sentences") or [{}]
                 seconds += sentences[-1].get("end", 0)
         self.send(200, {"used": used_today(), "limit": MAX_PER_DAY, "levels": levels,
@@ -213,7 +227,7 @@ class Handler(BaseHTTPRequestHandler):
                     failures[key].remove(now)
 
     def signed_in(self, uid):
-        secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
+        secure = "; Secure" if self.https() else ""
         self.send(200, {}, headers=[("Set-Cookie", f"rs={userdb.start_session(uid)}; Path=/; HttpOnly; "
                                      f"SameSite=Strict; Max-Age={userdb.SESSION_DAYS * 86400}{secure}")])
 

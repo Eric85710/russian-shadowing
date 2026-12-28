@@ -13,6 +13,7 @@ word-by-word highlighting. Source-available for noncommercial use.*
 - 單篇分享連結，用量頁列出分享中的文章
 - 產生進度條：寫文章、合成語音（第幾句／共幾句）、整理音檔
 - 家人帳號：登入／註冊頁與邀請連結，各人的跟讀紀錄和偏好分開、跨裝置同步（SQLite）
+- 每日自動備份、容器健康檢查
 - 故事庫、每日排程、用量紀錄、手機版面、深淺色與六種主題色
 
 ## 快速開始
@@ -28,19 +29,36 @@ word-by-word highlighting. Source-available for noncommercial use.*
 
 接著按網頁右上角「登入」→「註冊」，填邀請碼、名稱和密碼。**第一個註冊的人是管理員。**
 
-容器以 UID 1000 執行，`library/`、`data/`、`userdata/` 要讓它可寫入。
+容器以 UID 1000 執行，`library/`、`data/`、`userdata/`、`backups/` 要讓它可寫入。
+`docker compose ps` 會顯示每個容器是否正常（healthy）。
 
 ## 帳號
 - 管理員在帳號頁產生邀請連結（7 天內有效、用一次），家人打開就能註冊。沒有開放註冊。
 - 成員可以產生故事；刪除、排程、邀請和移除帳號只有管理員能做。瀏覽和播放不用登入。
 - 故事庫和每日產文額度全家共用。
 - 也能在終端機管理：`./add-user.sh 名稱 --admin` 建立帳號，`./add-user.sh --passwd 名稱` 重設忘記的密碼。
-- 資料在 `userdata/users.db`，只掛給網頁容器。密碼以 scrypt 雜湊儲存；
-  登入權杖和邀請碼只存雜湊。十分鐘內同一來源錯 5 次、或同一帳號錯 20 次就先擋下。備份這個資料夾就備份了所有帳號。
+- 資料在 `userdata/users.db`，只掛給網頁和備份容器。密碼以 scrypt 雜湊儲存；
+  登入權杖和邀請碼只存雜湊。十分鐘內同一來源錯 5 次、或同一帳號錯 20 次就先擋下。每天會自動備份（見「備份」）。
 
 ### 從舊版升級
 以前的單一管理密碼（`admin.env`、`set-password.sh`）已移除。`git pull` 後執行 `docker compose up -d --build`，
 再照「快速開始」的步驟建立管理員；`admin.env` 可以刪掉。
+
+## 備份
+`backup` 容器每天備份一次到 `backups/`，不需要設定 cron：
+- `daily/日期/`：帳號資料庫和故事清單，保留最近 14 天。
+- `library/`：每篇故事的檔案，只複製新的；在網頁刪掉的故事這裡仍會保留。
+
+立刻備份：`docker compose exec backup python backup.py --now`。
+備份和原始資料在同一顆硬碟，硬碟壞掉會一起不見，請另外把 `backups/` 複製到別台機器。裡面有密碼雜湊，不要公開。
+
+還原（把日期換成要用的那天）：
+
+    docker compose down
+    rm -f userdata/users.db-wal userdata/users.db-shm
+    cp backups/daily/2026-01-01/users.db userdata/users.db
+    cp -r backups/library/. library/ && cp backups/daily/2026-01-01/index.json library/index.json
+    docker compose up -d
 
 ## 選擇 AI
 在 `.env` 設定 `AI_PROVIDER` 與 `AI_CLI`（建置時安裝哪個指令列工具）。
@@ -64,6 +82,8 @@ word-by-word highlighting. Source-available for noncommercial use.*
 - 主題文字會送進 AI。`codex` 和 `antigravity` 是有工具能力的代理程式，可能被惡意主題誘導去讀容器裡的檔案
   或環境變數（包括它自己的金鑰）。這兩種不要開 `OPEN_ACCESS`，邀請碼也只給信任的人。
 - 反向代理要用真正的來源位址覆寫 `X-Real-IP`（Nginx：`proxy_set_header X-Real-IP $remote_addr;`），登入錯誤次數才會照來源分開算。
+- 經由 HTTPS 反向代理時會送出 HSTS，瀏覽器之後半年只用 HTTPS 連這個網域。代理要設定 `X-Forwarded-Proto`。
+- 所有容器都以一般使用者執行，並移除 Linux 特權（`cap_drop`、`no-new-privileges`）。
 - 網頁容器拿不到任何 AI 金鑰；產文在沒有對外連接埠的 worker 容器裡執行。
 
 ## 注意事項

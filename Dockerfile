@@ -16,9 +16,9 @@ RUN set -e; export HOME=/opt/cli; mkdir -p $HOME; \
     chmod -R a+rX /opt/cli
 ENV PATH=/opt/cli/.local/bin:$PATH
 WORKDIR /app
-COPY pipeline.py providers.py common.py server.py worker.py userdb.py ./
+COPY pipeline.py providers.py common.py server.py worker.py userdb.py backup.py ./
 COPY web ./web
-RUN mkdir -p library data inbox userdata
+RUN mkdir -p library data inbox userdata backups
 ENV IN_DOCKER=1 HOME=/tmp DISABLE_AUTOUPDATER=1 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 TZ=Asia/Taipei
 USER 1000:1000
 CMD ["python", "server.py"]

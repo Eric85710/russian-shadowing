@@ -1,7 +1,13 @@
 name: ru-shadow
 # 個人設定（網域、反向代理、免密碼）請放在 compose.override.yaml，不要改這個檔
+x-locked: &locked               # 每個容器共用：不能取得額外權限；收到停止訊號就馬上停
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
 services:
   web:                          # 網頁；拿不到任何 AI 金鑰
+    <<: *locked
     build:
       context: .
       args:
@@ -15,9 +21,16 @@ services:
     volumes:
       - ./library:/app/library:ro
       - ./data:/app/data
-      - ./userdata:/app/userdata   # 帳號資料庫；只掛給網頁，跑 AI 的 worker 看不到
+      - ./userdata:/app/userdata   # 帳號資料庫；跑 AI 的 worker 看不到
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8765/healthz', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
   worker:                       # 產文與排程；沒有對外連接埠
+    <<: *locked
     image: ru-shadow:local
     restart: unless-stopped
     command: ["python", "worker.py"]
@@ -26,8 +39,32 @@ services:
     volumes:
       - ./library:/app/library
       - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "worker.py", "--check"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  backup:                       # 每天備份一次到 ./backups；沒有網路，也拿不到 AI 金鑰
+    <<: *locked
+    image: ru-shadow:local
+    restart: unless-stopped
+    command: ["python", "backup.py"]
+    network_mode: none
+    volumes:
+      - ./library:/app/library:ro
+      - ./userdata:/app/userdata   # SQLite 的 WAL 模式要能寫入才讀得到最新資料
+      - ./backups:/app/backups
+    healthcheck:
+      test: ["CMD", "python", "backup.py", "--check"]
+      interval: 10m
+      timeout: 10s
+      retries: 3
+      start_period: 5m
 
   gen:
+    <<: *locked
     image: ru-shadow:local
     profiles: ["tools"]         # 命令列手動產文
     env_file: .env

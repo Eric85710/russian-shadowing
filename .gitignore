@@ -13,6 +13,8 @@ data/*
 admin-invite.txt
 userdata/*
 !userdata/.gitkeep
+backups/*
+!backups/.gitkeep
 inbox/*
 !inbox/001-moy-kot.json
 __pycache__/
