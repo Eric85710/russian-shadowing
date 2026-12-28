@@ -21,6 +21,30 @@
   --primary:#b6c4ff; --on-primary:#00277f; --primary-box:#14378f; --on-primary-box:#dce1ff;
   --secondary-box:#424659; --on-secondary-box:#dee1f9; --error:#ffb4ab; --stress:#ffb4ab; color-scheme:dark}
 
+/* 主題色：每個主題只給色相 --h 和彩度倍率 --k，其餘色階用同一組亮度算出，對比一致 */
+[data-accent=green],[data-color=green]{--h:155;--k:.85}
+[data-accent=violet],[data-color=violet]{--h:300;--k:1}
+[data-accent=pink],[data-color=pink]{--h:355;--k:1}
+[data-accent=amber],[data-color=amber]{--h:62;--k:.9}
+[data-accent=graphite],[data-color=graphite]{--h:260;--k:.08}
+:root[data-accent]{
+  --surface:light-dark(oklch(.985 calc(.008*var(--k)) var(--h)),oklch(.18 calc(.012*var(--k)) var(--h)));
+  --card:light-dark(oklch(.953 calc(.018*var(--k)) var(--h)),oklch(.232 calc(.018*var(--k)) var(--h)));
+  --card-high:light-dark(oklch(.928 calc(.025*var(--k)) var(--h)),oklch(.283 calc(.022*var(--k)) var(--h)));
+  --on-surface:light-dark(oklch(.23 calc(.015*var(--k)) var(--h)),oklch(.92 calc(.012*var(--k)) var(--h)));
+  --muted:light-dark(oklch(.4 calc(.025*var(--k)) var(--h)),oklch(.83 calc(.022*var(--k)) var(--h)));
+  --outline:light-dark(oklch(.57 calc(.025*var(--k)) var(--h)),oklch(.66 calc(.022*var(--k)) var(--h)));
+  --outline-soft:light-dark(oklch(.83 calc(.025*var(--k)) var(--h)),oklch(.4 calc(.022*var(--k)) var(--h)));
+  --primary:light-dark(oklch(.47 calc(.14*var(--k)) var(--h)),oklch(.82 calc(.09*var(--k)) var(--h)));
+  --on-primary:light-dark(#fff,oklch(.27 calc(.09*var(--k)) var(--h)));
+  --primary-box:light-dark(oklch(.91 calc(.06*var(--k)) var(--h)),oklch(.38 calc(.09*var(--k)) var(--h)));
+  --on-primary-box:light-dark(oklch(.24 calc(.08*var(--k)) var(--h)),oklch(.93 calc(.045*var(--k)) var(--h)));
+  --secondary-box:light-dark(oklch(.905 calc(.042*var(--k)) var(--h)),oklch(.4 calc(.04*var(--k)) var(--h)));
+  --on-secondary-box:light-dark(oklch(.24 calc(.035*var(--k)) var(--h)),oklch(.93 calc(.03*var(--k)) var(--h)));
+}
+/* 粉色和琥珀底上，紅色重音不夠明顯，改用藍色 */
+:root[data-accent=pink],:root[data-accent=amber]{--stress:light-dark(#0b57d0,#a8c7ff)}
+
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--surface);color:var(--on-surface);font:15px/1.55 var(--ui)}
@@ -136,6 +160,13 @@ pre{white-space:pre-wrap;background:var(--surface);padding:10px;border-radius:8p
 .mini .primary.playing{border-radius:28px}
 @media (min-width:601px) and (min-height:501px){.layout{padding-bottom:104px}}
 @media (max-width:600px),(max-height:500px) and (orientation:landscape){.mini{display:none}}
+
+.swatches{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:8px;margin-top:16px}
+.swatch{flex-direction:column;gap:6px;padding:10px 4px;border-radius:16px;background:var(--surface);color:var(--on-surface);border:2px solid transparent}
+.swatch i{display:block;width:40px;height:40px;border-radius:50%;background:oklch(.56 calc(.14*var(--k)) var(--h))}
+.swatch[data-color=cobalt] i{background:#2f50ad}
+.swatch[aria-pressed=true]{background:var(--secondary-box);color:var(--on-secondary-box);border-color:var(--primary);font-weight:600}
+.swatch[aria-pressed=true] i::after{content:"✓";display:block;color:#fff;font-style:normal;font-size:1.2rem;line-height:40px;text-align:center}
 
 /* 下拉選單：支援可自訂 select 的瀏覽器用網站樣式，其他（如 iOS Safari）用系統選單 */
 @supports (appearance:base-select){

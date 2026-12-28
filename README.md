@@ -9,7 +9,7 @@ word-by-word highlighting. Source-available for noncommercial use.*
 - A0–A2 分級短故事，B1–C1 長文；時事分析與技術文章會上網搜尋並附來源
 - 逐句合成語音，念到哪個單字就亮哪個字
 - 跟讀停頓、單句循環、AB 循環、語速調整、重音標示、點單字查 Wiktionary
-- 故事庫、每日排程、用量紀錄、手機版面、深淺色
+- 故事庫、每日排程、用量紀錄、手機版面、深淺色與六種主題色
 
 ## 快速開始
 需要 Docker 與 Docker Compose（Linux）。

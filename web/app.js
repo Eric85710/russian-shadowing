@@ -337,12 +337,20 @@ $('zh').onchange = e => { prefs.zh = e.target.value; applyPrefs(); };
 $('search').oninput = drawLibrary; $('level').onchange = drawLibrary;
 $('openGen').onclick = () => { $('genMsg').textContent = ''; $('gen').showModal(); poll(true); };
 for (const x of document.querySelectorAll('[data-close]')) x.onclick = () => x.closest('dialog').close();
-$('theme').onclick = () => {
-  const dark = getComputedStyle(document.documentElement).colorScheme === 'dark';
-  const t = dark ? 'light' : 'dark', apply = () => { document.documentElement.dataset.theme = t; };
-  store.set('theme', t);
-  if (document.startViewTransition && !still.matches) document.startViewTransition(apply); else apply();
-};
+/* 明暗與主題色：兩者分開存；沒選明暗就跟隨系統 */
+function applyLook(animate) {
+  const mode = store.get('theme', ''), accent = store.get('accent', 'cobalt'), root = document.documentElement;
+  const apply = () => {
+    if (mode) root.dataset.theme = mode; else delete root.dataset.theme;
+    if (accent !== 'cobalt') root.dataset.accent = accent; else delete root.dataset.accent;   // 鈷藍是預設色票
+  };
+  if (animate && document.startViewTransition && !still.matches) document.startViewTransition(apply).ready.catch(() => {}); else apply();   // 連點時前一個過場會中止
+  for (const x of $('themeMode').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x.dataset.t === mode));
+  for (const x of $('accents').children) x.setAttribute('aria-pressed', String(x.dataset.color === accent));
+  slide($('themeMode'));
+}
+for (const x of $('themeMode').querySelectorAll('button')) x.onclick = () => { store.set('theme', x.dataset.t); applyLook(true); };
+for (const x of $('accents').children) x.onclick = () => { store.set('accent', x.dataset.color); applyLook(true); };
 addEventListener('keydown', e => {
   if (view !== 'story' || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]') || e.target.matches('input,select') || !S.length) return;
   if (e.target.matches('button,a') && (e.key === ' ' || e.key === 'Enter')) return;
@@ -401,7 +409,7 @@ async function drawUsage() {
 }
 addEventListener('hashchange', route);
 const watcher = new ResizeObserver(entries => entries.forEach(e => slide(e.target)));
-for (const box of [document.querySelector('.nav'), $('mode')]) watcher.observe(box);
+for (const box of [document.querySelector('.nav'), $('mode'), $('themeMode')]) watcher.observe(box);
 
-if (store.get('theme')) document.documentElement.dataset.theme = store.get('theme');
+applyLook();
 applyPrefs(); countToday(0); route(); refresh(); poll(true);

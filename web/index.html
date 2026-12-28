@@ -111,7 +111,19 @@
     <label class="field">重音標示 <input type="checkbox" role="switch" id="stress"></label>
     <label class="field">註記 <input type="checkbox" role="switch" id="note"></label>
     <label class="field">中文 <select id="zh"><option value="show">顯示</option><option value="veil">先遮住</option><option value="hide">隱藏</option></select></label>
-    <div class="field">外觀 <button id="theme">切換深淺色</button></div>
+  </section>
+  <section class="card"><h2>外觀</h2>
+    <div class="seg" id="themeMode" role="group" aria-label="明暗">
+      <i class="ink" aria-hidden="true"></i><button data-t="">跟隨系統</button><button data-t="light">淺色</button><button data-t="dark">深色</button>
+    </div>
+    <div class="swatches" id="accents" role="group" aria-label="主題色">
+      <button class="swatch" data-color="cobalt"><i></i>鈷藍</button>
+      <button class="swatch" data-color="green"><i></i>松綠</button>
+      <button class="swatch" data-color="violet"><i></i>藤紫</button>
+      <button class="swatch" data-color="pink"><i></i>櫻粉</button>
+      <button class="swatch" data-color="amber"><i></i>琥珀</button>
+      <button class="swatch" data-color="graphite"><i></i>石墨</button>
+    </div>
   </section>
   <section class="card" id="schedCard" hidden><h2>每天自動產生一篇</h2>
     <form id="sched">
