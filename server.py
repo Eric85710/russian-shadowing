@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """跟讀網頁與 API。不持有 Claude token；產文與刪除只寫成請求檔，交給 worker.py。"""
-import datetime, json, os, re, threading, time
+import datetime, gzip, hashlib, json, os, re, threading, time
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,16 +26,27 @@ def used_today():
     return used_on(read_json(DATA / "state.json", {}), datetime.date.today().isoformat())
 
 
+def accepts_gzip(header):
+    for item in header.lower().split(","):
+        name, _, q = item.partition(";")
+        if name.strip() == "gzip":
+            return not re.fullmatch(r"\s*q\s*=\s*0(\.0*)?\s*", q)
+    return False
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version, sys_version, timeout = "ru-shadow", "", 30
+    protocol_version = "HTTP/1.1"   # 瀏覽器不理會 HTTP/1.0 回應的 ETag
 
     def send(self, status, body=b"", ctype="application/json", headers=()):
         if not isinstance(body, bytes):
             body = json.dumps(body, ensure_ascii=False).encode()
         self.send_response(status)
-        text = ctype.startswith("text/") or ctype == "application/json"
-        self.send_header("Content-Type", ctype + ("; charset=utf-8" if text else ""))
-        self.send_header("Content-Length", str(len(body)))
+        if status != 304:   # 304 沒有內容，瀏覽器沿用它存的那份
+            text = ctype.startswith("text/") or ctype == "application/json"
+            self.send_header("Content-Type", ctype + ("; charset=utf-8" if text else ""))
+            self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")   # 有些錯誤不會讀完請求內容，不能沿用連線
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Content-Security-Policy", CSP)
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -45,6 +56,21 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
+
+    def send_file(self, body, ctype):
+        """公開的檔案：內容沒變就回 304，文字先壓縮。API 回應可能含私密資料，不走這裡也不壓縮。"""
+        tag, headers = hashlib.sha256(body).hexdigest()[:32], []
+        if ctype != "audio/mpeg":
+            headers.append(("Vary", "Accept-Encoding"))
+            if len(body) > 500 and accepts_gzip(self.headers.get("Accept-Encoding", "")):
+                body, tag = gzip.compress(body, 6, mtime=0), tag + "-gz"
+                headers.append(("Content-Encoding", "gzip"))
+        headers.append(("ETag", f'"{tag}"'))
+        # 中間的代理可能把 ETag 改成弱驗證（W/ 開頭），一樣算相符
+        known = [t.strip().removeprefix("W/") for t in self.headers.get("If-None-Match", "").split(",")]
+        if f'"{tag}"' in known or "*" in known:
+            return self.send(304, headers=[h for h in headers if h[0] != "Content-Encoding"])
+        self.send(200, body, ctype, headers)
 
     def error(self, status, message):
         self.send(status, {"error": message})
@@ -71,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path in STATIC:
             name, ctype = STATIC[path]
-            return self.send(200, (ROOT / "web" / name).read_bytes(), ctype)
+            return self.send_file((ROOT / "web" / name).read_bytes(), ctype)
         if path == "/api/me":
             user = self.user()
             return self.send(200, {"user": user, "accounts": userdb.has_users()})
@@ -90,13 +116,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/usage":
             return self.usage()
         if path == "/library/index.json":
-            return self.send(200, read_json(LIB / "index.json", []))
+            f = LIB / "index.json"
+            return self.send_file(f.read_bytes() if f.is_file() else b"[]", "application/json")
         parts = path.split("/")
         if len(parts) == 4 and parts[1] == "library" and STORY_ID.match(parts[2]) \
                 and parts[3] in STORY_FILES:
             f = LIB / parts[2] / parts[3]
             if f.is_file():
-                return self.send(200, f.read_bytes(), STORY_FILES[parts[3]])
+                return self.send_file(f.read_bytes(), STORY_FILES[parts[3]])
         self.error(HTTPStatus.NOT_FOUND, "找不到這個頁面")
 
     do_HEAD = do_GET

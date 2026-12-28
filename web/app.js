@@ -79,7 +79,7 @@ function drawLibrary() {
 }
 async function refresh(select) {
   try {
-    const r = await fetch('library/index.json', { cache: 'no-store' });
+    const r = await fetch('library/index.json', { cache: 'no-cache' });
     if (!r.ok) throw new Error(r.status);
     list = await r.json();
   } catch { return showEmpty('讀不到故事庫，請重新整理頁面。'); }
@@ -97,7 +97,7 @@ async function load(id) {
   halt();
   let meta, blob;
   try {
-    const [m, au] = await Promise.all([fetch(base + 'meta.json', { cache: 'no-store' }), fetch(base + 'audio.mp3', { cache: 'no-cache' })]);
+    const [m, au] = await Promise.all([fetch(base + 'meta.json', { cache: 'no-cache' }), fetch(base + 'audio.mp3', { cache: 'no-cache' })]);
     if (!m.ok || !au.ok) throw new Error();
     meta = await m.json(); blob = await au.blob();
   } catch { if (n === loadSeq) $('hint').textContent = '這篇讀取失敗，請再點一次。'; return; }
@@ -324,7 +324,7 @@ $('remove').onclick = async () => {
   halt(); $('hint').textContent = '刪除中';
   for (let i = 0; i < 20; i++) {
     await new Promise(r => setTimeout(r, 1000));
-    const now = await (await fetch('library/index.json', { cache: 'no-store' })).json();
+    const now = await (await fetch('library/index.json', { cache: 'no-cache' })).json();
     if (!now.some(e => e.id === id)) { story = null; $('hint').textContent = ''; return refresh(); }
   }
   $('hint').textContent = '還沒刪掉，背景服務可能在忙，稍後重新整理。';

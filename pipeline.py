@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parent
 LIB = Path(os.environ.get("RU_LIBRARY", ROOT / "library"))
 ACUTE = "\u0301"
 PAUSE = 0.35  # 句尾靜音秒數
+AT_ONCE = 3   # 同時合成幾句；太多語音服務容易斷線
 last_usage = providers.last_usage
 
 def plain(s):
@@ -129,14 +130,32 @@ def srt(sents):
 
 async def render(sentences, voice, rate, td, out, progress=None):
     """逐句合成並串成 out；時間軸由實際音檔長度算出。"""
-    parts, t, sents = [], 0.0, []
     report = progress or (lambda *a: None)   # (階段, 完成數, 總數)
-    for i, s in enumerate(sentences):
-        report("voice", i, len(sentences))
+    slots, finished = asyncio.Semaphore(AT_ONCE), 0
+
+    async def voice_one(i, s):
+        nonlocal finished
         mp3, wav = td / f"{i}.mp3", td / f"{i}.wav"
-        marks = await synth(s.get("tts") or plain(s["ru"]), voice, rate, mp3)
+        async with slots:
+            marks = await synth(s.get("tts") or plain(s["ru"]), voice, rate, mp3)
         ffmpeg("-i", mp3, "-af", f"apad=pad_dur={PAUSE}", "-ar", 24000, "-ac", 1, wav)
         d = duration(wav)
+        finished += 1
+        if finished < len(sentences):
+            report("voice", finished, len(sentences))
+        return marks, d
+
+    report("voice", 0, len(sentences))
+    tasks = [asyncio.create_task(voice_one(i, s)) for i, s in enumerate(sentences)]
+    try:
+        voiced = await asyncio.gather(*tasks)
+    except BaseException:   # 一句失敗就停掉其他句，等它們放開檔案，暫存資料夾才能刪
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    parts, t, sents = [], 0.0, []
+    for i, (s, (marks, d)) in enumerate(zip(sentences, voiced)):
         sents.append({**s, "start": round(t, 3), "end": round(t + d, 3), "words": align(s["ru"], marks, t)})
         t += d; parts.append(f"file '{i}.wav'")
     report("merge", len(sentences), len(sentences))
