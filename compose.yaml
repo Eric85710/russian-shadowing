@@ -1,0 +1,39 @@
+name: ru-shadow
+# 個人設定（網域、反向代理、免密碼）請放在 compose.override.yaml，不要改這個檔
+services:
+  web:                          # 網頁；拿不到任何 AI 金鑰
+    build:
+      context: .
+      args:
+        AI_CLI: ${AI_CLI:-claude}
+    image: ru-shadow:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8765:8765"
+    env_file:
+      - path: admin.env         # ./set-password.sh 產生
+        required: false
+    volumes:
+      - ./library:/app/library:ro
+      - ./data:/app/data
+
+  worker:                       # 產文與排程；沒有對外連接埠
+    image: ru-shadow:local
+    restart: unless-stopped
+    command: ["python", "worker.py"]
+    env_file: .env
+    extra_hosts: ["host.docker.internal:host-gateway"]   # 連主機上的 Ollama 等
+    volumes:
+      - ./library:/app/library
+      - ./data:/app/data
+
+  gen:
+    image: ru-shadow:local
+    profiles: ["tools"]         # 命令列手動產文
+    env_file: .env
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - ./library:/app/library
+      - ./inbox:/app/inbox:ro
+    entrypoint: ["python", "pipeline.py"]
+    command: ["generate", "--level", "A0"]

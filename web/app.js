@@ -1,0 +1,376 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const audio = new Audio();
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('rs.' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('rs.' + k, JSON.stringify(v)); } catch {} },
+};
+const prefs = Object.assign({ mode: 'shadow', repeat: 3, pause: 1.4, speed: 1, stress: true, zh: 'show', note: true }, store.get('prefs', {}));
+const done = store.get('done', {});
+let list = [], story = null, S = [], cur = 0, plays = 1, waiting = null, handled = false;
+let abPick = false, a = null, b = null, loadSeq = 0, audioUrl = null;
+
+const today = () => new Date().toLocaleDateString('sv');
+const strip = s => s.normalize('NFD').replace(/\u0301/g, '').normalize('NFC');
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+/* ---------- 動效 ---------- */
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const motion = (node, frames, opts) => still.matches ? null : node.animate(frames, opts);
+/* 選取底色滑到目前的項目（導覽列、練習模式） */
+function slide(box) {
+  const ink = box.querySelector('.ink'), on = box.querySelector('[aria-current],[aria-pressed=true]');
+  if (!on || !on.offsetWidth) return;
+  ink.style.width = on.offsetWidth + 'px'; ink.style.height = on.offsetHeight + 'px';
+  ink.style.translate = `${on.offsetLeft}px ${on.offsetTop}px`;
+  if (!ink.classList.contains('ready')) requestAnimationFrame(() => requestAnimationFrame(() => ink.classList.add('ready')));
+}
+
+/* 重音母音上色；單字可點去查字典 */
+function russian(node, text, clickable) {
+  node.replaceChildren();
+  for (const token of text.split(/(\s+)/)) {
+    if (!token) continue;
+    if (/^\s/.test(token)) { node.append(token); continue; }
+    const whole = el('span', 'w');   // 一個以空白分隔的單字，念到時整個亮起
+    for (const part of token.split(/([А-Яа-яЁё\u0301-]+)/)) {
+      if (!/[А-Яа-яЁё]/.test(part)) { whole.append(part); continue; }
+      const box = clickable ? el('button', 'word') : el('span');
+      if (clickable) { box.type = 'button'; box.onclick = () => window.open('https://ru.wiktionary.org/wiki/' + encodeURIComponent(strip(part).toLowerCase()), '_blank', 'noopener'); }
+      for (const piece of (prefs.stress ? part : strip(part)).split(/([^\u0301]\u0301|[ёЁ])/))
+        if (piece) box.append(prefs.stress && /\u0301|[ёЁ]/.test(piece) ? el('span', 'st', piece) : piece);
+      whole.append(box);
+    }
+    node.append(whole);
+  }
+}
+/* 標出正在念的單字（大字區與全文一起） */
+function say(i) {
+  for (const w of document.querySelectorAll('.w.say')) w.classList.remove('say');
+  if (i < 0) return;
+  $('nowRu').querySelectorAll('.w')[i]?.classList.add('say');
+  $('lines').children[cur]?.querySelectorAll('.ru .w')[i]?.classList.add('say');
+}
+function follow() {
+  const words = S[cur].words || [], t = audio.currentTime + .03;
+  let i = -1;
+  words.forEach((w, n) => { if (w && w[0] <= t) i = n; });
+  if (i >= 0 && t > words[i][1] + .25) i = -1;
+  if (!$('nowRu').querySelectorAll('.w')[i]?.classList.contains('say')) say(i);
+}
+
+/* ---------- 故事庫 ---------- */
+function drawLibrary() {
+  const q = strip($('search').value.trim().toLowerCase()), lv = $('level').value;
+  const rows = list.filter(e => (!lv || e.level === lv) && strip((e.title + ' ' + e.title_zh).toLowerCase()).includes(q));
+  $('stories').replaceChildren(...rows.map(e => {
+    const li = el('li'), btn = el('button');
+    btn.setAttribute('aria-current', String(story?.id === e.id));
+    const name = el('b', '', e.title); name.lang = 'ru';
+    btn.append(name, el('small', '', `${e.title_zh}　${e.level}${done[e.id] ? '　聽完 ' + done[e.id] + ' 次' : ''}`));
+    btn.onclick = () => load(e.id);
+    li.append(btn); return li;
+  }));
+}
+async function refresh(select) {
+  try {
+    const r = await fetch('library/index.json', { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    list = await r.json();
+  } catch { return showEmpty('讀不到故事庫，請重新整理頁面。'); }
+  drawLibrary();
+  const want = [select, story?.id, store.get('last'), list[0]?.id].find(id => list.some(e => e.id === id));
+  if (!want) return showEmpty('還沒有故事。按右上角「產生故事」建立第一篇。');
+  if (want !== story?.id) await load(want);
+}
+function showEmpty(text) { halt(); story = null; S = []; $('player').hidden = true; $('empty').hidden = false; $('empty').textContent = text; }
+
+async function load(id) {
+  const n = ++loadSeq, base = 'library/' + encodeURIComponent(id) + '/';
+  halt();
+  let meta, blob;
+  try {
+    const [m, au] = await Promise.all([fetch(base + 'meta.json', { cache: 'no-store' }), fetch(base + 'audio.mp3', { cache: 'no-cache' })]);
+    if (!m.ok || !au.ok) throw new Error();
+    meta = await m.json(); blob = await au.blob();
+  } catch { if (n === loadSeq) $('hint').textContent = '這篇讀取失敗，請再點一次。'; return; }
+  if (n !== loadSeq) return;
+  if (audioUrl) URL.revokeObjectURL(audioUrl);
+  audio.src = audioUrl = URL.createObjectURL(blob);
+  story = meta; S = meta.sentences; cur = 0; a = b = null; abPick = false; plays = 1;
+  store.set('last', id);
+  $('empty').hidden = true; $('player').hidden = false;
+  $('title').textContent = meta.title; $('titleZh').textContent = `${meta.title_zh || ''}　${meta.level || ''}`;
+  drawSources(meta);
+  $('dlMp3').href = base + 'audio.mp3'; $('dlSrt').href = base + 'subtitles.srt';
+  drawLines(); drawTimeline(); drawNow(); drawLibrary();
+}
+
+/* ---------- 畫面 ---------- */
+function drawSources(meta) {
+  const box = $('sources'), links = (meta.sources || []).filter(s => /^https?:\/\//.test(s.url));
+  box.hidden = !links.length && (meta.genre || 'story') === 'story';
+  box.replaceChildren(el('p', '', 'AI 撰寫，事實請以原始來源為準。'), ...links.map(s => {
+    const x = el('a', '', s.title || s.url); x.href = s.url; x.target = '_blank'; x.rel = 'noopener noreferrer'; return x;
+  }));
+}
+let shown = '';
+function drawNow() {
+  const s = S[cur]; if (!s) return;
+  if (shown !== story.id + ':' + cur) {
+    shown = story.id + ':' + cur;
+    motion(document.querySelector('.now'), [{ opacity: 0, translate: '0 24px' }, { opacity: 1, translate: '0 0' }],
+      { duration: 420, easing: css('--ease-enter') });
+  }
+  russian($('nowRu'), s.ru, true);
+  $('nowRu').classList.toggle('long', s.ru.length > 60);
+  const zh = $('nowZh'); zh.textContent = s.zh; zh.hidden = prefs.zh === 'hide';
+  zh.classList.toggle('veiled', prefs.zh === 'veil'); zh.title = prefs.zh === 'veil' ? '點一下看中文' : '';
+  $('nowNote').textContent = prefs.note ? s.note || '' : '';
+  [...$('lines').children].forEach((li, i) => { li.classList.toggle('on', i === cur); li.classList.toggle('ab', inAB(i)); });
+  [...$('timeline').children].forEach((t, i) => { t.classList.toggle('ab', inAB(i)); t.classList.toggle('on', i === cur); t.firstChild.style.width = i < cur ? '100%' : '0'; });
+  $('ab').setAttribute('aria-pressed', String(abPick || a !== null));
+}
+const inAB = i => a !== null && i >= a && i <= (b ?? a);
+function drawLines() {
+  $('lines').replaceChildren(...S.map((s, i) => {
+    const li = el('li'), ru = el('div', 'ru'); ru.lang = 'ru'; russian(ru, s.ru, false);
+    li.tabIndex = 0; li.append(ru, el('div', 'zh', s.zh), el('div', 'note', s.note || ''));
+    li.onclick = e => pick(i, e.shiftKey);
+    li.onkeydown = e => { if (e.key === 'Enter') pick(i, e.shiftKey); };
+    return li;
+  }));
+}
+function drawTimeline() {
+  $('timeline').replaceChildren(...S.map((s, i) => {
+    const t = el('button'); t.type = 'button'; t.style.flex = `${s.end - s.start} 1 0`;
+    t.setAttribute('aria-label', `第 ${i + 1} 句`); t.append(el('i')); t.onclick = e => pick(i, e.shiftKey); return t;
+  }));
+}
+function applyPrefs() {
+  store.set('prefs', prefs);
+  audio.playbackRate = prefs.speed;
+  $('speed').value = prefs.speed; $('speedOut').textContent = (+prefs.speed).toFixed(2) + '×';
+  $('pause').value = prefs.pause; $('pauseOut').textContent = (+prefs.pause).toFixed(1) + '×';
+  $('repeat').value = prefs.repeat; $('stress').checked = prefs.stress; $('note').checked = prefs.note; $('zh').value = prefs.zh;
+  for (const btn of $('mode').querySelectorAll('button')) btn.setAttribute('aria-pressed', String(btn.dataset.mode === prefs.mode));
+  slide($('mode'));
+  $('repeatBox').hidden = prefs.mode !== 'loop'; $('pauseBox').hidden = prefs.mode !== 'shadow';
+  document.body.classList.toggle('no-zh', prefs.zh === 'hide'); document.body.classList.toggle('veil-zh', prefs.zh === 'veil');
+  document.body.classList.toggle('no-note', !prefs.note);
+  if (story) { drawLines(); drawNow(); }
+}
+function countToday(add) {
+  const d = store.get('today', {}), n = (d.date === today() ? d.n : 0) + add;
+  if (add) {
+    store.set('today', { date: today(), n });
+    const h = store.get('history', {}); h[today()] = n; store.set('history', h);
+  }
+  $('today').textContent = n ? `今天練了 ${n} 句` : '';
+}
+
+/* ---------- 播放 ---------- */
+let countdown = null;
+function endTurn() { clearTimeout(waiting); waiting = null; countdown?.cancel(); countdown = null; $('turn').classList.remove('on'); }
+function halt() { endTurn(); audio.pause(); $('hint').textContent = ''; }
+function start() { audio.playbackRate = prefs.speed; audio.play().catch(() => { $('hint').textContent = '按播放鍵開始'; }); }
+function go(i, keep) {
+  if (!S.length) return;
+  endTurn(); say(-1); $('hint').textContent = '';
+  const n = Math.max(0, Math.min(S.length - 1, i));
+  if (!keep) plays = 1;
+  cur = n; handled = false; audio.currentTime = S[cur].start + .001; drawNow(); start();
+}
+function pick(i, shift) {
+  if (shift || abPick) {
+    if (a === null || b !== null) { a = i; b = null; abPick = true; $('hint').textContent = '再點一句當終點'; drawNow(); }
+    else { [a, b] = [Math.min(a, i), Math.max(a, i)]; abPick = false; go(a); }
+  } else { a = b = null; go(i); }
+}
+function toggleAB() {
+  if (a !== null || abPick) { a = b = null; abPick = false; $('hint').textContent = ''; }
+  else { abPick = true; $('hint').textContent = '點起點句子，再點終點句子'; }
+  drawNow();
+}
+function toggle() {
+  if (waiting) { halt(); return; }
+  if (!audio.paused) { audio.pause(); return; }
+  if (audio.ended || audio.currentTime >= S[cur].end - .1) go(cur); else start();
+}
+function finish() { audio.pause(); done[story.id] = (done[story.id] || 0) + 1; store.set('done', done); drawLibrary(); $('hint').textContent = '聽完整篇了'; }
+function advance() {
+  if (cur >= S.length - 1) return finish();
+  cur++; plays = 1; handled = false; drawNow();
+  if (audio.paused) start();
+}
+function sentenceEnd() {
+  handled = true; countToday(1);
+  if (b !== null) return go(cur >= b ? a : cur + 1);
+  if (prefs.mode === 'loop') {
+    if (!+prefs.repeat || plays < +prefs.repeat) { plays++; return go(cur, true); }
+    if (cur < S.length - 1) return go(cur + 1);
+    return finish();
+  }
+  if (prefs.mode === 'shadow') {
+    audio.pause(); say(-1); $('hint').textContent = '換你唸';
+    const ms = (S[cur].end - S[cur].start) / prefs.speed * prefs.pause * 1000;
+    $('turn').classList.add('on');
+    countdown = $('turn').firstChild.animate([{ scale: '1 1' }, { scale: '0 1' }], { duration: ms, easing: 'linear', fill: 'forwards' });
+    waiting = setTimeout(() => { endTurn(); $('hint').textContent = ''; if (cur < S.length - 1) go(cur + 1); else finish(); }, ms);
+    return;
+  }
+  advance();
+}
+setInterval(() => {
+  if (!S.length || audio.paused) return;
+  follow();
+  const s = S[cur], fill = $('timeline').children[cur]?.firstChild;
+  if (fill) fill.style.width = Math.min(100, (audio.currentTime - s.start) / (s.end - s.start) * 100) + '%';
+  if (!handled && audio.currentTime >= s.end - .08) sentenceEnd();
+}, 60);
+audio.onended = () => { if (!handled && S.length) sentenceEnd(); };
+const playState = on => { $('play').classList.toggle('playing', on); motion($('play'), [{ scale: .86 }, { scale: 1 }], { duration: 420, easing: css('--spring') }); };
+audio.onplay = () => { playState(true); $('play').textContent = '❚❚'; $('play').setAttribute('aria-label', '暫停'); };
+audio.onpause = () => { playState(false); $('play').textContent = '▶'; $('play').setAttribute('aria-label', '播放'); };
+
+/* ---------- 產生故事 ---------- */
+let status = null, polling = null, watching = false;
+async function api(path, body) {
+  const r = await fetch('api/' + path, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || '伺服器沒有回應，請稍後再試');
+  return data;
+}
+async function poll(fill) {
+  clearTimeout(polling);
+  try { status = await api('status'); } catch (e) { $('genMsg').textContent = e.message; polling = setTimeout(poll, 5000); return; }
+  const busy = ['queued', 'running'].includes(status.job?.status);
+  $('setup').hidden = status.configured; $('login').hidden = !status.configured || status.unlocked; $('admin').hidden = !status.unlocked;
+  $('remove').hidden = !status.unlocked; $('logout').hidden = status.open; $('schedCard').hidden = !status.unlocked;
+  for (const o of $('genre').options) o.disabled = o.value !== 'story' && status.ai?.search === false;
+  $('claudeUsage').hidden = (status.ai?.name || 'claude') !== 'claude';
+  $('left').textContent = `今日額度剩 ${status.left}（長文算 3）`;
+  $('makeBtn').disabled = busy || !status.left; $('makeBtn').textContent = busy ? '產生中…' : '產生故事';
+  $('openGen').textContent = busy ? '產生中…' : '產生故事';
+  if (fill) { $('sOn').checked = status.schedule.enabled; $('sTime').value = status.schedule.time; $('sLevel').value = status.schedule.level; }
+  if (busy) { watching = true; if (status.unlocked) $('genMsg').textContent = '正在寫作和合成語音。短故事約一分鐘，長文可能要幾分鐘，可以先關閉視窗。'; polling = setTimeout(poll, 3000); }
+  else if (watching) {
+    watching = false;
+    if (status.job?.status === 'done') { $('genMsg').textContent = `已產生「${status.job.title}」`; $('gen').close(); await refresh(status.job.story_id); $('hint').textContent = '新故事好了，按播放開始'; }
+    else $('genMsg').textContent = '沒有產生成功：' + (status.job?.error || '請再試一次');
+  }
+}
+const submit = (id, fn, msg = 'genMsg') => $(id).addEventListener('submit', async e => { e.preventDefault(); $(msg).textContent = ''; try { await fn(); } catch (err) { $(msg).textContent = err.message; } });
+submit('login', async () => { await api('login', { password: $('password').value }); $('password').value = ''; await poll(true); });
+submit('make', async () => { await api('generate', { genre: $('genre').value, level: $('gLevel').value, topic: $('topic').value, voice: $('voice').value }); watching = true; await poll(); });
+submit('sched', async () => { await api('schedule', { enabled: $('sOn').checked, time: $('sTime').value, level: $('sLevel').value }); $('schedMsg').textContent = $('sOn').checked ? `已儲存，每天 ${$('sTime').value} 產生一篇` : '已儲存，自動產生關閉中'; }, 'schedMsg');
+$('logout').onclick = async () => { await api('logout', {}); await poll(); };
+const TOPICS = {
+  story: [['食物', 'food'], ['家人', 'family'], ['天氣', 'weather'], ['上班', 'work'], ['旅行', 'travel'], ['購物', 'shopping'], ['動物', 'animals']],
+  news: [['NVIDIA', 'NVIDIA latest news and strategy'], ['AI 產業', 'the AI industry'], ['國際政治', 'international politics'], ['台灣', 'Taiwan current affairs'], ['俄羅斯', 'Russia current affairs'], ['經濟', 'the world economy']],
+  tech: [['GPU 架構', 'GPU architecture'], ['大型語言模型', 'how large language models work'], ['半導體', 'semiconductor manufacturing'], ['資安', 'cybersecurity'], ['Docker', 'Docker containers'], ['太空', 'space technology']],
+};
+function drawChips() {
+  $('chips').replaceChildren(...TOPICS[$('genre').value].map(([label, value]) => {
+    const c = el('button', '', label); c.type = 'button'; c.onclick = () => { $('topic').value = value; }; return c;
+  }));
+}
+$('genre').onchange = () => {
+  const story = $('genre').value === 'story';
+  $('topic').value = ''; $('topic').placeholder = story ? '留空就是日常生活' : '留空就挑近期重要主題';
+  $('gLevel').value = story ? 'A0' : 'B2'; drawChips();
+};
+drawChips();
+$('remove').onclick = async () => {
+  if (!story || !confirm(`刪除「${story.title}」？檔案會移到伺服器的回收資料夾。`)) return;
+  const id = story.id;
+  try { await api('delete', { id }); } catch (e) { $('hint').textContent = e.message; return; }
+  halt(); $('hint').textContent = '刪除中';
+  for (let i = 0; i < 20; i++) {
+    await new Promise(r => setTimeout(r, 1000));
+    const now = await (await fetch('library/index.json', { cache: 'no-store' })).json();
+    if (!now.some(e => e.id === id)) { story = null; $('hint').textContent = ''; return refresh(); }
+  }
+  $('hint').textContent = '還沒刪掉，背景服務可能在忙，稍後重新整理。';
+};
+
+/* ---------- 事件 ---------- */
+$('play').onclick = toggle; $('prev').onclick = () => go(cur - 1); $('next').onclick = () => go(cur + 1);
+$('replay').onclick = () => go(cur); $('ab').onclick = toggleAB;
+$('nowZh').onclick = e => e.target.classList.remove('veiled');
+for (const btn of $('mode').querySelectorAll('button')) btn.onclick = () => { halt(); prefs.mode = btn.dataset.mode; plays = 1; applyPrefs(); };
+for (const k of ['speed', 'pause', 'repeat']) $(k).oninput = e => { prefs[k] = +e.target.value; applyPrefs(); };
+for (const k of ['stress', 'note']) $(k).onchange = e => { prefs[k] = e.target.checked; applyPrefs(); };
+$('zh').onchange = e => { prefs.zh = e.target.value; applyPrefs(); };
+$('search').oninput = drawLibrary; $('level').onchange = drawLibrary;
+$('openGen').onclick = () => { $('genMsg').textContent = ''; $('gen').showModal(); poll(true); };
+for (const x of document.querySelectorAll('[data-close]')) x.onclick = () => x.closest('dialog').close();
+$('theme').onclick = () => {
+  const dark = getComputedStyle(document.documentElement).colorScheme === 'dark';
+  const t = dark ? 'light' : 'dark', apply = () => { document.documentElement.dataset.theme = t; };
+  store.set('theme', t);
+  if (document.startViewTransition && !still.matches) document.startViewTransition(apply); else apply();
+};
+addEventListener('keydown', e => {
+  if (view !== 'story' || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]') || e.target.matches('input,select') || !S.length) return;
+  if (e.target.matches('button,a') && (e.key === ' ' || e.key === 'Enter')) return;
+  const k = e.key.toLowerCase();
+  const act = { ' ': toggle, arrowleft: () => go(cur - 1), arrowright: () => go(cur + 1), r: () => go(cur), a: toggleAB }[k];
+  if (act) { e.preventDefault(); act(); }
+});
+
+/* ---------- 分頁 ---------- */
+let view = 'story';
+function route() {
+  const name = location.hash.slice(1);
+  view = ['usage', 'settings'].includes(name) ? name : 'story';
+  if (view !== 'story') halt();
+  for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== 'view-' + view;
+  for (const x of document.querySelectorAll('.nav a')) x.toggleAttribute('aria-current', x.hash === '#' + view);
+  document.body.dataset.view = view;
+  slide(document.querySelector('.nav'));
+  scrollTo(0, 0);
+  if (view === 'usage') drawUsage();
+  if (view === 'settings') { $('schedMsg').textContent = ''; poll(true); }
+}
+const GENRE = { story: '分級故事', news: '時事分析', tech: '技術文章' };
+const num = n => n >= 10000 ? (n / 1000).toFixed(0) + 'k' : String(n);
+function drawChart() {
+  const h = store.get('history', {}), now = store.get('today', {});
+  if (now.date) h[now.date] = now.n;
+  const days = [...Array(14)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - 13 + i); return [d, h[d.toLocaleDateString('sv')] || 0]; });
+  const max = Math.max(1, ...days.map(d => d[1]));
+  $('chart').replaceChildren(...days.map(([d, n]) => {
+    const li = el('li'), bar = el('i'), label = `${d.getMonth() + 1}/${d.getDate()}`;
+    bar.style.height = (n / max * 100) + '%'; li.title = `${label}：${n} 句`; li.setAttribute('aria-label', li.title);
+    const track = el('div'); track.append(bar);
+    li.append(el('b', '', n && (n === max || d.toDateString() === new Date().toDateString()) ? n : ''), track, el('small', '', d.getDate()));
+    return li;
+  }));
+  $('uToday').textContent = days[13][1] + ' 句';
+  [...$('chart').querySelectorAll('i')].forEach((bar, i) => motion(bar, [{ scale: '1 0' }, { scale: '1 1' }],
+    { duration: 600, delay: i * 25, easing: css('--ease-enter'), fill: 'backwards' }));
+}
+async function drawUsage() {
+  drawChart(); $('usageMsg').textContent = '';
+  let u; try { u = await api('usage'); } catch (e) { $('usageMsg').textContent = e.message; return; }
+  $('uQuota').textContent = `${u.used} / ${u.limit}`; $('uMeter').style.width = Math.min(100, u.used / u.limit * 100) + '%';
+  $('uStories').textContent = Object.values(u.levels).reduce((s, n) => s + n, 0) + ' 篇';
+  $('uLevels').textContent = [`音訊 ${Math.round(u.seconds / 60)} 分鐘`, ...Object.entries(u.levels).sort().map(([k, n]) => `${k} ${n} 篇`)].join('，');
+  const sum = k => u.log.reduce((s, r) => s + (r[k] || 0), 0);
+  $('uCost').textContent = 'US$' + sum('cost_usd').toFixed(2);
+  $('uTokens').textContent = `${u.log.length} 次產文，輸入 ${num(sum('input'))}、輸出 ${num(sum('output'))} token，搜尋 ${sum('searches')} 次`;
+  $('log').replaceChildren(...(u.log.length ? u.log.slice(0, 30).map(r => {
+    const li = el('li'), top = el('div'), name = el('b', '', r.title || r.topic);
+    top.append(name, el('span', r.status === 'done' ? '' : 'bad', r.status === 'done' ? '完成' : '失敗'));
+    li.append(top, el('small', '', `${r.time.replace('T', ' ')}　${GENRE[r.genre] || r.genre} ${r.level}　${r.seconds} 秒　${num((r.input || 0) + (r.output || 0))} token　US$${(r.cost_usd || 0).toFixed(3)}`));
+    return li;
+  }) : [el('li', '', '還沒有紀錄。從現在起產生的文章會列在這裡。')]));
+}
+addEventListener('hashchange', route);
+const watcher = new ResizeObserver(entries => entries.forEach(e => slide(e.target)));
+for (const box of [document.querySelector('.nav'), $('mode')]) watcher.observe(box);
+
+if (store.get('theme')) document.documentElement.dataset.theme = store.get('theme');
+applyPrefs(); countToday(0); route(); refresh(); poll(true);

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>俄文跟讀</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1 lang="ru">俄文跟讀</h1>
+  <nav class="nav" aria-label="主要功能">
+    <i class="ink" aria-hidden="true"></i><a href="#story">故事</a><a href="#usage">用量</a><a href="#settings">設定</a>
+  </nav>
+  <span id="today"></span>
+  <button id="openGen" class="primary">產生故事</button>
+</header>
+<div class="layout view" id="view-story">
+  <aside class="card library" aria-labelledby="hLib">
+    <h2 id="hLib">故事庫</h2>
+    <input id="search" type="search" placeholder="搜尋標題" aria-label="搜尋標題">
+    <select id="level" aria-label="篩選等級"><option value="">所有等級</option><option>A0</option><option>A1</option><option>A2</option><option>B1</option><option>B2</option><option>C1</option></select>
+    <ul id="stories" class="stories"></ul>
+  </aside>
+  <main>
+    <p id="empty" class="card empty" hidden></p>
+    <div id="player" class="board" hidden>
+      <section class="card hero wide" aria-label="目前句子">
+        <div class="now">
+          <div id="nowRu" class="ru" lang="ru"></div>
+          <div id="nowZh" class="zh"></div>
+          <div id="nowNote" class="note"></div>
+        </div>
+        <p id="hint" class="hint" aria-live="polite"></p>
+        <div id="turn" class="turn" aria-hidden="true"><i></i></div>
+        <div id="timeline" class="timeline"></div>
+      </section>
+
+      <section class="card wide controls" aria-label="播放控制">
+        <div class="transport">
+          <button id="prev">上一句</button>
+          <button id="replay">重播</button>
+          <button id="play" class="primary play" aria-label="播放">▶</button>
+          <button id="next">下一句</button>
+          <button id="ab" aria-pressed="false">AB 循環</button>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="hMode">
+        <h2 id="hMode">練習模式</h2>
+        <div class="seg" id="mode" role="group" aria-label="播放模式">
+          <i class="ink" aria-hidden="true"></i><button data-mode="flow">連續</button><button data-mode="loop">單句循環</button><button data-mode="shadow">跟讀停頓</button>
+        </div>
+        <label id="repeatBox" class="field">重複 <select id="repeat"><option value="2">2 次</option><option value="3">3 次</option><option value="5">5 次</option><option value="0">不停</option></select></label>
+        <label id="pauseBox" class="field">停頓長度 <input id="pause" type="range" min="0.8" max="3" step="0.2"><output id="pauseOut"></output></label>
+      </section>
+
+      <section class="card" aria-labelledby="hSpeed">
+        <h2 id="hSpeed">語速</h2>
+        <output id="speedOut" class="big"></output>
+        <input id="speed" type="range" min="0.6" max="1.3" step="0.05" aria-label="語速">
+      </section>
+
+      <section class="card" aria-labelledby="title">
+        <h2 id="title" lang="ru"></h2>
+        <p id="titleZh" class="sub"></p>
+        <div id="sources" class="sources" hidden></div>
+        <div class="actions">
+          <a id="dlMp3" class="btn" download>下載 MP3</a>
+          <a id="dlSrt" class="btn" download>下載字幕</a>
+          <button id="remove" class="danger" hidden>刪除這篇</button>
+        </div>
+      </section>
+
+      <section class="card wide" aria-labelledby="hText">
+        <h2 id="hText">全文</h2>
+        <ol id="lines" class="lines"></ol>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="page view" id="view-usage" hidden>
+  <p id="usageMsg" class="msg" aria-live="polite"></p>
+  <div class="tiles">
+    <section class="card tile"><h2>今日額度</h2><output id="uQuota" class="big"></output><div class="meter"><i id="uMeter"></i></div><p class="sub">短故事算 1，長文算 3</p></section>
+    <section class="card tile"><h2>今天跟讀</h2><output id="uToday" class="big"></output><p class="sub">記在這台裝置上</p></section>
+    <section class="card tile"><h2>故事庫</h2><output id="uStories" class="big"></output><p id="uLevels" class="sub"></p></section>
+    <section class="card tile"><h2>用量估計</h2><output id="uCost" class="big"></output><p id="uTokens" class="sub"></p></section>
+  </div>
+  <section class="card"><h2>最近 14 天跟讀句數</h2><ol id="chart" class="chart"></ol></section>
+  <section class="card"><h2>產文紀錄</h2><ul id="log" class="log"></ul>
+    <p class="sub">金額是換算成 API 價格的估計值，訂閱不會另外收費。<span id="claudeUsage">訂閱的剩餘用量請看 <a href="https://claude.ai/settings/usage" target="_blank" rel="noopener noreferrer">claude.ai 的用量頁</a>。</span></p></section>
+</div>
+
+<div class="page view" id="view-settings" hidden>
+  <section class="card"><h2>顯示</h2>
+    <label class="field">重音標示 <input type="checkbox" role="switch" id="stress"></label>
+    <label class="field">註記 <input type="checkbox" role="switch" id="note"></label>
+    <label class="field">中文 <select id="zh"><option value="show">顯示</option><option value="veil">先遮住</option><option value="hide">隱藏</option></select></label>
+    <div class="field">外觀 <button id="theme">切換深淺色</button></div>
+  </section>
+  <section class="card" id="schedCard" hidden><h2>每天自動產生一篇</h2>
+    <form id="sched">
+      <label class="field">開啟 <input type="checkbox" role="switch" id="sOn"></label>
+      <label class="field">時間（台北） <input type="time" id="sTime" required></label>
+      <label class="field">等級 <select id="sLevel"><option>A0</option><option>A1</option><option>A2</option></select></label>
+      <div class="row"><button type="button" id="logout">上鎖</button><button class="primary">儲存排程</button></div>
+    </form>
+    <p id="schedMsg" class="msg" aria-live="polite"></p>
+  </section>
+  <section class="card"><h2>鍵盤快捷鍵</h2>
+    <dl class="keys"><dt>空白鍵</dt><dd>播放或暫停</dd><dt>← →</dt><dd>上一句、下一句</dd><dt>R</dt><dd>重播這一句</dd><dt>A</dt><dd>AB 循環</dd><dt>點單字</dt><dd>查 Wiktionary</dd></dl>
+  </section>
+</div>
+
+<dialog id="gen" aria-labelledby="genTitle">
+  <h2 id="genTitle">產生故事</h2>
+  <div id="setup" hidden>
+    <p>還沒設定密碼。在伺服器上執行一次，之後回到這裡輸入：</p>
+    <pre>ssh -t 帳號@伺服器 "~/ru-shadow/set-password.sh"</pre>
+  </div>
+  <form id="login" hidden>
+    <label>密碼 <input id="password" type="password" autocomplete="current-password" required></label>
+    <div class="row"><button class="primary">解鎖</button></div>
+  </form>
+  <div id="admin" hidden>
+    <form id="make" class="block">
+      <label>類型 <select id="genre"><option value="story">分級故事</option><option value="news">時事分析（上網搜尋）</option><option value="tech">技術文章（上網搜尋）</option></select></label>
+      <label>等級 <select id="gLevel"><option value="A0">A0 入門（6 句）</option><option value="A1">A1（8 句）</option><option value="A2">A2（10 句）</option><option value="B1">B1 中級（約 15 句）</option><option value="B2">B2 中高級（約 22 句）</option><option value="C1">C1 高級長文（約 30 句）</option></select></label>
+      <label>主題 <input id="topic" maxlength="80" placeholder="留空就是日常生活"></label>
+      <div class="chips" id="chips"></div>
+      <label>聲音 <select id="voice"><option value="female">女聲 Svetlana</option><option value="male">男聲 Brian（多語）</option></select></label>
+      <div class="row"><span id="left"></span><button class="primary" id="makeBtn">產生故事</button></div>
+    </form>
+  </div>
+  <p id="genMsg" class="msg" aria-live="polite"></p>
+  <div class="row"><button type="button" data-close>關閉</button></div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

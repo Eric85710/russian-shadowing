@@ -1,0 +1,19 @@
+# 金鑰與密碼
+.env
+admin.env
+*.env
+!.env.example
+# 個人部署設定
+compose.override.yaml
+# 產生的內容
+library/*
+!library/.gitkeep
+data/*
+!data/.gitkeep
+inbox/*
+!inbox/001-moy-kot.json
+__pycache__/
+*.pyc
+# 舊版本機啟動腳本
+serve.sh
+site/
