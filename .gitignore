@@ -10,6 +10,9 @@ library/*
 !library/.gitkeep
 data/*
 !data/.gitkeep
+admin-invite.txt
+userdata/*
+!userdata/.gitkeep
 inbox/*
 !inbox/001-moy-kot.json
 __pycache__/

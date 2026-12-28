@@ -14,6 +14,7 @@
     <i class="ink" aria-hidden="true"></i><a href="#story">故事</a><a href="#usage">用量</a><a href="#settings">設定</a>
   </nav>
   <span id="today"></span>
+  <a id="accountBtn" class="btn" href="#account">登入</a>
   <button id="openGen" class="primary">產生故事</button>
 </header>
 <div class="layout view" id="view-story">
@@ -97,7 +98,7 @@
   </section>
   <div class="tiles">
     <section class="card tile"><h2>今日額度</h2><output id="uQuota" class="big"></output><div class="meter"><i id="uMeter"></i></div><p class="sub">短故事算 1，長文算 3</p></section>
-    <section class="card tile"><h2>今天跟讀</h2><output id="uToday" class="big"></output><p class="sub">記在這台裝置上</p></section>
+    <section class="card tile"><h2>今天跟讀</h2><output id="uToday" class="big"></output><p class="sub" id="uWhere">記在這台裝置上</p></section>
     <section class="card tile"><h2>故事庫</h2><output id="uStories" class="big"></output><p id="uLevels" class="sub"></p></section>
     <section class="card tile"><h2>用量估計</h2><output id="uCost" class="big"></output><p id="uTokens" class="sub"></p></section>
   </div>
@@ -130,7 +131,7 @@
       <label class="field">開啟 <input type="checkbox" role="switch" id="sOn"></label>
       <label class="field">時間（台北） <input type="time" id="sTime" required></label>
       <label class="field">等級 <select id="sLevel"><option>A0</option><option>A1</option><option>A2</option></select></label>
-      <div class="row"><button type="button" id="logout">上鎖</button><button class="primary">儲存排程</button></div>
+      <div class="row"><button class="primary">儲存排程</button></div>
     </form>
     <p id="schedMsg" class="msg" aria-live="polite"></p>
   </section>
@@ -139,16 +140,57 @@
   </section>
 </div>
 
+<div class="page auth view" id="view-account" hidden>
+  <section class="card account" aria-labelledby="hAcc"><h2 id="hAcc">登入</h2>
+    <div id="guest" hidden>
+      <p id="noAccounts" class="sub" hidden>還沒有任何帳號。第一個用邀請碼註冊的人會成為管理員。</p>
+      <div class="seg" id="authMode" role="group" aria-label="登入或註冊">
+        <i class="ink" aria-hidden="true"></i><button type="button" data-auth="in">登入</button><button type="button" data-auth="up">註冊</button>
+      </div>
+      <form id="signin">
+        <label>名稱 <input id="inName" autocomplete="username" autocapitalize="none" maxlength="20" required></label>
+        <label>密碼 <input id="inPass" type="password" autocomplete="current-password" maxlength="128" required></label>
+        <button class="primary">登入</button>
+      </form>
+      <form id="signup" hidden>
+        <label>邀請碼 <input id="upCode" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+        <label>名稱（2 到 20 個字） <input id="upName" autocomplete="username" autocapitalize="none" minlength="2" maxlength="20" required></label>
+        <label>密碼（至少 8 個字） <input id="upPass" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+        <label>再輸入一次密碼 <input id="upPass2" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+        <button class="primary">註冊並登入</button>
+      </form>
+    </div>
+    <div id="me" hidden>
+      <div class="field"><span id="meName"></span><button id="signout">登出</button></div>
+      <details><summary>改密碼</summary>
+        <form id="chpw">
+          <label>目前的密碼 <input id="oldPass" type="password" autocomplete="current-password" required></label>
+          <label>新密碼（至少 8 個字） <input id="newPass" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+          <button class="primary">更新密碼</button>
+        </form>
+      </details>
+      <div id="adminBox" hidden>
+        <div class="field">邀請家人 <button id="mkInvite">產生邀請連結</button></div>
+        <p id="code" class="code" hidden></p>
+        <button id="copyInvite" hidden>複製連結</button>
+        <p id="codeHint" class="sub" hidden></p>
+        <ul id="members" class="members"></ul>
+      </div>
+    </div>
+    <p id="accMsg" class="msg" aria-live="polite"></p>
+  </section>
+</div>
+
 <dialog id="gen" aria-labelledby="genTitle">
   <h2 id="genTitle">產生故事</h2>
   <div id="setup" hidden>
-    <p>還沒設定密碼。在伺服器上執行一次，之後回到這裡輸入：</p>
-    <pre>ssh -t 帳號@伺服器 "~/ru-shadow/set-password.sh"</pre>
+    <p>還沒有帳號。用邀請碼註冊第一個管理員後就能產生故事。</p>
+    <div class="row"><a class="btn" data-go href="#account">前往註冊</a></div>
   </div>
-  <form id="login" hidden>
-    <label>密碼 <input id="password" type="password" autocomplete="current-password" required></label>
-    <div class="row"><button class="primary">解鎖</button></div>
-  </form>
+  <div id="login" hidden>
+    <p>登入後才能產生故事。</p>
+    <div class="row"><a class="btn" data-go href="#account">前往登入</a></div>
+  </div>
   <div id="admin" hidden>
     <form id="make" class="block">
       <label>類型 <select id="genre"><option value="story">分級故事</option><option value="news">時事分析（上網搜尋）</option><option value="tech">技術文章（上網搜尋）</option></select></label>

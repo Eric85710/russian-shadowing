@@ -1,9 +1,12 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const audio = new Audio();
+// 登入後各人的資料分開存；同一台裝置多人用也不會混在一起
+const uid = (() => { try { return localStorage.getItem('rs.uid') || ''; } catch { return ''; } })();
+const space = uid ? `rs.u${uid}.` : 'rs.';
 const store = {
-  get(k, d) { try { return JSON.parse(localStorage.getItem('rs.' + k)) ?? d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('rs.' + k, JSON.stringify(v)); } catch {} },
+  get(k, d) { try { return JSON.parse(localStorage.getItem(space + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(space + k, JSON.stringify(v)); } catch {} },
 };
 const prefs = Object.assign({ mode: 'shadow', repeat: 3, pause: 1.4, speed: 1, stress: true, zh: 'show', note: true }, store.get('prefs', {}));
 const done = store.get('done', {});
@@ -21,7 +24,8 @@ const motion = (node, frames, opts) => still.matches ? null : node.animate(frame
 /* 選取底色滑到目前的項目（導覽列、練習模式） */
 function slide(box) {
   const ink = box.querySelector('.ink'), on = box.querySelector('[aria-current],[aria-pressed=true]');
-  if (!on || !on.offsetWidth) return;
+  if (!on) { ink.style.width = '0px'; return; }   // 目前頁面不在導覽列上
+  if (!on.offsetWidth) return;
   ink.style.width = on.offsetWidth + 'px'; ink.style.height = on.offsetHeight + 'px';
   ink.style.translate = `${on.offsetLeft}px ${on.offsetTop}px`;
   if (!ink.classList.contains('ready')) requestAnimationFrame(() => requestAnimationFrame(() => ink.classList.add('ready')));
@@ -150,6 +154,7 @@ function drawTimeline() {
 }
 function applyPrefs() {
   store.set('prefs', prefs);
+  pushPrefs();
   audio.playbackRate = prefs.speed;
   $('speed').value = prefs.speed; $('speedOut').textContent = (+prefs.speed).toFixed(2) + '×';
   $('pause').value = prefs.pause; $('pauseOut').textContent = (+prefs.pause).toFixed(1) + '×';
@@ -166,6 +171,7 @@ function countToday(add) {
   if (add) {
     store.set('today', { date: today(), n });
     const h = store.get('history', {}); h[today()] = n; store.set('history', h);
+    pushSentences(add);
   }
   $('today').textContent = n ? `今天練了 ${n} 句` : '';
 }
@@ -198,7 +204,7 @@ function toggle() {
   if (!audio.paused) { audio.pause(); return; }
   if (audio.ended || audio.currentTime >= S[cur].end - .1) go(cur); else start();
 }
-function finish() { audio.pause(); done[story.id] = (done[story.id] || 0) + 1; store.set('done', done); drawLibrary(); $('hint').textContent = '聽完整篇了'; }
+function finish() { audio.pause(); done[story.id] = (done[story.id] || 0) + 1; store.set('done', done); if (uid) api('progress', { story: story.id }).catch(() => {}); drawLibrary(); $('hint').textContent = '聽完整篇了'; }
 function advance() {
   if (cur >= S.length - 1) return finish();
   cur++; plays = 1; handled = false; drawNow();
@@ -271,8 +277,8 @@ async function poll(fill) {
   try { status = await api('status'); } catch (e) { $('genMsg').textContent = e.message; polling = setTimeout(poll, 5000); return; }
   const busy = ['queued', 'running'].includes(status.job?.status);
   drawProgress();
-  $('setup').hidden = status.configured; $('login').hidden = !status.configured || status.unlocked; $('admin').hidden = !status.unlocked;
-  $('remove').hidden = !status.unlocked; $('logout').hidden = status.open; $('schedCard').hidden = !status.unlocked;
+  $('setup').hidden = status.configured || status.unlocked; $('login').hidden = !status.configured || status.unlocked; $('admin').hidden = !status.unlocked;
+  $('remove').hidden = !status.admin; $('schedCard').hidden = !status.admin;
   for (const o of $('genre').options) o.disabled = o.value !== 'story' && status.ai?.search === false;
   $('claudeUsage').hidden = (status.ai?.name || 'claude') !== 'claude';
   $('left').textContent = `今日額度剩 ${status.left}（長文算 3）`;
@@ -290,10 +296,8 @@ async function poll(fill) {
   if (!busy && view === 'usage') polling = setTimeout(poll, 5000);
 }
 const submit = (id, fn, msg = 'genMsg') => $(id).addEventListener('submit', async e => { e.preventDefault(); $(msg).textContent = ''; try { await fn(); } catch (err) { $(msg).textContent = err.message; } });
-submit('login', async () => { await api('login', { password: $('password').value }); $('password').value = ''; await poll(true); });
 submit('make', async () => { await api('generate', { genre: $('genre').value, level: $('gLevel').value, topic: $('topic').value, voice: $('voice').value }); watching = true; await poll(); });
 submit('sched', async () => { await api('schedule', { enabled: $('sOn').checked, time: $('sTime').value, level: $('sLevel').value }); $('schedMsg').textContent = $('sOn').checked ? `已儲存，每天 ${$('sTime').value} 產生一篇` : '已儲存，自動產生關閉中'; }, 'schedMsg');
-$('logout').onclick = async () => { await api('logout', {}); await poll(); };
 const TOPICS = {
   story: [['食物', 'food'], ['家人', 'family'], ['天氣', 'weather'], ['上班', 'work'], ['旅行', 'travel'], ['購物', 'shopping'], ['動物', 'animals']],
   news: [['NVIDIA', 'NVIDIA latest news and strategy'], ['AI 產業', 'the AI industry'], ['國際政治', 'international politics'], ['台灣', 'Taiwan current affairs'], ['俄羅斯', 'Russia current affairs'], ['經濟', 'the world economy']],
@@ -349,8 +353,8 @@ function applyLook(animate) {
   for (const x of $('accents').children) x.setAttribute('aria-pressed', String(x.dataset.color === accent));
   slide($('themeMode'));
 }
-for (const x of $('themeMode').querySelectorAll('button')) x.onclick = () => { store.set('theme', x.dataset.t); applyLook(true); };
-for (const x of $('accents').children) x.onclick = () => { store.set('accent', x.dataset.color); applyLook(true); };
+for (const x of $('themeMode').querySelectorAll('button')) x.onclick = () => { store.set('theme', x.dataset.t); applyLook(true); pushPrefs(); };
+for (const x of $('accents').children) x.onclick = () => { store.set('accent', x.dataset.color); applyLook(true); pushPrefs(); };
 addEventListener('keydown', e => {
   if (view !== 'story' || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]') || e.target.matches('input,select') || !S.length) return;
   if (e.target.matches('button,a') && (e.key === ' ' || e.key === 'Enter')) return;
@@ -362,8 +366,12 @@ addEventListener('keydown', e => {
 /* ---------- 分頁 ---------- */
 let view = 'story';
 function route() {
-  const name = location.hash.slice(1);
-  view = ['usage', 'settings'].includes(name) ? name : 'story';
+  let name = location.hash.slice(1);
+  if (name.startsWith('register=')) {   // 邀請連結：帶好邀請碼，並把它從網址列拿掉
+    $('upCode').value = name.slice(9); authTab('up'); name = 'account';
+    history.replaceState(null, '', '#account');
+  }
+  view = ['usage', 'settings', 'account'].includes(name) ? name : 'story';
   if (view !== 'story') halt();
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== 'view-' + view;
   for (const x of document.querySelectorAll('.nav a')) x.toggleAttribute('aria-current', x.hash === '#' + view);
@@ -372,7 +380,101 @@ function route() {
   scrollTo(0, 0);
   if (view === 'usage') { drawUsage(); poll(); }
   if (view === 'settings') { $('schedMsg').textContent = ''; poll(true); }
+  if (view === 'account') { $('accMsg').textContent = ''; slide($('authMode')); }
 }
+function authTab(mode) {
+  $('signin').hidden = mode !== 'in'; $('signup').hidden = mode !== 'up'; $('accMsg').textContent = '';
+  if (!$('guest').hidden) $('hAcc').textContent = mode === 'in' ? '登入' : '註冊';
+  for (const x of $('authMode').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x.dataset.auth === mode));
+  slide($('authMode'));
+}
+for (const x of $('authMode').querySelectorAll('button')) x.onclick = () => authTab(x.dataset.auth);
+/* ---------- 帳號與同步 ---------- */
+var synced = false, prefsTimer = null, sentenceTimer = null, unsent = 0;
+function pushPrefs() {
+  if (!synced) return;
+  clearTimeout(prefsTimer);
+  prefsTimer = setTimeout(() => api('prefs', { prefs, theme: store.get('theme', ''), accent: store.get('accent', 'cobalt') }).catch(() => {}), 800);
+}
+function flushSentences(keepalive) {
+  clearTimeout(sentenceTimer);
+  if (!uid || !unsent) return;
+  const body = JSON.stringify({ day: today(), sentences: unsent }); unsent = 0;
+  fetch('api/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive }).catch(() => {});
+}
+function pushSentences(n) { if (!uid) return; unsent += n; clearTimeout(sentenceTimer); sentenceTimer = setTimeout(flushSentences, 3000); }
+addEventListener('pagehide', () => flushSentences(true));
+
+function switchUser(id) {
+  try { if (id) localStorage.setItem('rs.uid', id); else localStorage.removeItem('rs.uid'); } catch {}
+  location.reload();
+}
+async function account() {
+  let me; try { me = await api('me'); } catch { return; }
+  const id = me.user ? String(me.user.id) : '';
+  if (id !== uid) return switchUser(id);
+  $('guest').hidden = !!me.user; $('me').hidden = !me.user; $('noAccounts').hidden = me.accounts;
+  $('accountBtn').textContent = me.user ? me.user.name : '登入';
+  if (!me.user) return authTab($('upCode').value || !me.accounts ? 'up' : 'in');
+  $('hAcc').textContent = '帳號';
+  const admin = me.user.role === 'admin';
+  $('meName').textContent = `登入中：${me.user.name}${admin ? '（管理員）' : ''}`;
+  $('uWhere').textContent = '記在你的帳號';
+  $('adminBox').hidden = !admin; if (admin) drawMembers(me.user.id);
+  let s = await api('state');
+  const read = k => { try { return JSON.parse(localStorage.getItem('rs.' + k)); } catch { return null; } };
+  if (!Object.keys(s.history).length && !Object.keys(s.done).length) {   // 第一次登入：帶上訪客紀錄
+    await api('import', { history: read('history') || {}, done: read('done') || {} });
+    s = await api('state');
+    // 搬進帳號後就清掉，下一位在同一台裝置登入的人不會再拿到
+    if (Object.keys(s.history).length || Object.keys(s.done).length) try { localStorage.removeItem('rs.history'); localStorage.removeItem('rs.done'); localStorage.removeItem('rs.today'); } catch {}
+  }
+  if (!s.prefs.prefs) {   // 新帳號沿用這台裝置目前的外觀和顯示設定
+    Object.assign(prefs, read('prefs') || {});
+    for (const k of ['theme', 'accent']) if (read(k) != null) store.set(k, read(k));
+  }
+  store.set('history', s.history); store.set('today', { date: today(), n: s.history[today()] || 0 });
+  Object.assign(done, s.done); store.set('done', done);
+  if (s.prefs.prefs) { Object.assign(prefs, s.prefs.prefs); store.set('theme', s.prefs.theme); store.set('accent', s.prefs.accent); }
+  applyLook(); applyPrefs(); countToday(0); drawLibrary(); synced = true;
+  if (!s.prefs.prefs) pushPrefs();
+  if (view === 'usage') drawChart();
+}
+async function drawMembers(self) {
+  const users = await api('users');
+  $('members').replaceChildren(...users.filter(u => u.id !== self).map(u => {
+    const li = el('li', '', u.name + (u.role === 'admin' ? '（管理員）' : ''));
+    if (u.role !== 'admin') {
+      const x = el('button', 'danger', '移除'); x.type = 'button';
+      x.onclick = async () => { if (confirm(`移除「${u.name}」？學習紀錄會一併刪除。`)) { await api('users/delete', { id: u.id }); drawMembers(self); } };
+      li.append(x);
+    }
+    return li;
+  }));
+}
+const who = async (path, body, then) => { await api(path, body); if (then) history.replaceState(null, '', then); await account(); };   // 身分改變會重新載入
+submit('signin', () => who('login', { name: $('inName').value, password: $('inPass').value }, '#story'), 'accMsg');
+submit('signup', async () => {
+  if ($('upPass').value !== $('upPass2').value) throw new Error('兩次密碼不一樣');
+  await who('register', { invite: $('upCode').value, name: $('upName').value, password: $('upPass').value }, '#story');
+}, 'accMsg');
+submit('chpw', async () => { await api('password', { old: $('oldPass').value, new: $('newPass').value }); $('chpw').reset(); $('accMsg').textContent = '密碼已更新，其他裝置已登出。'; }, 'accMsg');
+$('signout').onclick = async () => { flushSentences(); await who('logout', {}); };
+$('mkInvite').onclick = async () => {
+  try {
+    const r = await api('invite', {});
+    $('code').hidden = false; $('code').textContent = `${location.origin}${location.pathname}#register=${r.code}`;
+    $('copyInvite').hidden = false; $('copyInvite').textContent = '複製連結';
+    $('accMsg').textContent = '';
+    $('codeHint').hidden = false; $('codeHint').textContent = `把連結傳給家人，${r.days} 天內有效，只能用一次。離開這頁就看不到了。`;
+  } catch (e) { $('accMsg').textContent = e.message; }
+};
+$('copyInvite').onclick = async () => {
+  try { await navigator.clipboard.writeText($('code').textContent); $('copyInvite').textContent = '已複製'; }
+  catch { $('accMsg').textContent = '沒辦法自動複製，請長按連結選取。'; }
+};
+for (const a of document.querySelectorAll('[data-go]')) a.onclick = () => $('gen').close();
+
 const GENRE = { story: '分級故事', news: '時事分析', tech: '技術文章' };
 const num = n => n >= 10000 ? (n / 1000).toFixed(0) + 'k' : String(n);
 function drawChart() {
@@ -403,13 +505,13 @@ async function drawUsage() {
   $('log').replaceChildren(...(u.log.length ? u.log.slice(0, 30).map(r => {
     const li = el('li'), top = el('div'), name = el('b', '', r.title || r.topic);
     top.append(name, el('span', r.status === 'done' ? '' : 'bad', r.status === 'done' ? '完成' : '失敗'));
-    li.append(top, el('small', '', `${r.time.replace('T', ' ')}　${GENRE[r.genre] || r.genre} ${r.level}　${r.seconds} 秒　${num((r.input || 0) + (r.output || 0))} token　US$${(r.cost_usd || 0).toFixed(3)}`));
+    li.append(top, el('small', '', `${r.time.replace('T', ' ')}　${r.by ? r.by + '　' : ''}${GENRE[r.genre] || r.genre} ${r.level}　${r.seconds} 秒　${num((r.input || 0) + (r.output || 0))} token　US$${(r.cost_usd || 0).toFixed(3)}`));
     return li;
   }) : [el('li', '', '還沒有紀錄。從現在起產生的文章會列在這裡。')]));
 }
 addEventListener('hashchange', route);
 const watcher = new ResizeObserver(entries => entries.forEach(e => slide(e.target)));
-for (const box of [document.querySelector('.nav'), $('mode'), $('themeMode')]) watcher.observe(box);
+for (const box of [document.querySelector('.nav'), $('mode'), $('themeMode'), $('authMode')]) watcher.observe(box);
 
 applyLook();
-applyPrefs(); countToday(0); route(); refresh(); poll(true);
+applyPrefs(); countToday(0); route(); refresh(); poll(true); account();

@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""使用者資料庫（SQLite）。只有網頁容器讀寫；跑 AI 的 worker 容器看不到這個檔案。
+
+命令列管理（密碼在終端機輸入，不會顯示）：
+  python3 userdb.py add 名稱 [--admin]
+  python3 userdb.py passwd 名稱
+  python3 userdb.py invite    產生一次性邀請碼（第一個用它註冊的人是管理員）
+  python3 userdb.py list
+"""
+import hashlib, hmac, json, os, re, secrets, sqlite3, sys, threading, time
+from pathlib import Path
+
+PATH = Path(os.environ.get("RU_USERDB", Path(__file__).resolve().parent / "userdata" / "users.db"))
+NAME = re.compile(r"^[\w\u4e00-\u9fff-]{2,20}$")
+MIN_PASSWORD, MAX_PASSWORD = 8, 128
+SESSION_DAYS, INVITE_DAYS = 30, 7
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, salt BLOB NOT NULL, pw BLOB NOT NULL,
+  role TEXT NOT NULL CHECK(role IN ('admin','member')), prefs TEXT NOT NULL DEFAULT '{}', created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(
+  token BLOB PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS invites(code BLOB PRIMARY KEY, expires INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS progress(
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, sentences INTEGER NOT NULL,
+  PRIMARY KEY(user_id, day)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS listens(
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, story TEXT NOT NULL, times INTEGER NOT NULL,
+  PRIMARY KEY(user_id, story)) WITHOUT ROWID;
+"""
+local = threading.local()
+ready, setup = set(), threading.Lock()   # 建表每個檔案只做一次
+hashing = threading.BoundedSemaphore(4)   # scrypt 每次約用 16 MB，限制同時數量
+
+
+class Problem(ValueError):
+    """可以直接顯示給使用者的錯誤。"""
+
+
+def db():
+    """每個執行緒一條連線；WAL 讓讀取不被寫入擋住。"""
+    if getattr(local, "path", None) != PATH:
+        with setup:
+            if PATH not in ready:
+                PATH.parent.mkdir(parents=True, exist_ok=True)
+                first = sqlite3.connect(PATH, timeout=5)
+                first.execute("PRAGMA journal_mode=WAL")   # 寫進檔案，之後的連線都沿用
+                first.executescript(SCHEMA)
+                first.close()
+                os.chmod(PATH, 0o600)
+                ready.add(PATH)
+        con = sqlite3.connect(PATH, timeout=5, isolation_level=None)
+        con.execute("PRAGMA synchronous=NORMAL")
+        con.execute("PRAGMA foreign_keys=ON")
+        local.con, local.path = con, PATH
+    return local.con
+
+
+def digest(text):
+    """邀請碼和登入權杖只存雜湊，資料庫外流也不能直接使用。"""
+    return hashlib.sha256(text.encode()).digest()
+
+
+def scrypt(password, salt):
+    with hashing:
+        return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
+
+
+def check_password(password):
+    if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
+        raise Problem(f"密碼要 {MIN_PASSWORD} 到 {MAX_PASSWORD} 個字")
+
+
+def has_users():
+    return db().execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+
+
+def create_user(name, password, role="member"):
+    if not NAME.fullmatch(name):
+        raise Problem("名稱要 2 到 20 個字，只能用中英文、數字、底線和連字號")
+    check_password(password)
+    salt = secrets.token_bytes(16)
+    try:
+        return db().execute("INSERT INTO users(name, salt, pw, role, created) VALUES(?,?,?,?,?)",
+                            (name, salt, scrypt(password, salt), role, int(time.time()))).lastrowid
+    except sqlite3.IntegrityError:
+        raise Problem("這個名稱已經有人用了")
+
+
+def register(name, password, invite):
+    """用邀請碼註冊；邀請碼只能用一次。"""
+    con = db()
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        if not con.execute("DELETE FROM invites WHERE code=? AND expires>?", (digest(invite.strip()), time.time())).rowcount:
+            raise Problem("邀請碼不對或已經過期")
+        # 還沒有管理員時，第一個註冊的人就是管理員（邀請碼只有伺服器主人拿得到）
+        admin = con.execute("SELECT 1 FROM users WHERE role='admin' LIMIT 1").fetchone()
+        uid = create_user(name, password, "member" if admin else "admin")
+        con.execute("COMMIT")
+        return uid
+    except BaseException:
+        con.execute("ROLLBACK")   # 名稱重複等情況，邀請碼保留
+        raise
+
+
+def create_invite():
+    code = secrets.token_urlsafe(9)
+    db().execute("DELETE FROM invites WHERE expires<=?", (time.time(),))
+    db().execute("INSERT INTO invites VALUES(?,?)", (digest(code), int(time.time()) + INVITE_DAYS * 86400))
+    return code
+
+
+def verify(name, password):
+    row = db().execute("SELECT id, salt, pw FROM users WHERE name=?", (name,)).fetchone()
+    uid, salt, pw = row or (None, b"\0" * 16, b"")   # 查無此人也做一次雜湊，回應時間一樣
+    ok = hmac.compare_digest(scrypt(password[:MAX_PASSWORD], salt), pw)
+    return uid if ok else None
+
+
+def set_password(uid, password):
+    check_password(password)
+    salt = secrets.token_bytes(16)
+    db().execute("UPDATE users SET salt=?, pw=? WHERE id=?", (salt, scrypt(password, salt), uid))
+    db().execute("DELETE FROM sessions WHERE user_id=?", (uid,))   # 其他裝置一併登出
+
+
+def start_session(uid):
+    token = secrets.token_urlsafe(32)
+    db().execute("DELETE FROM sessions WHERE expires<=?", (time.time(),))
+    db().execute("INSERT INTO sessions VALUES(?,?,?)", (digest(token), uid, int(time.time()) + SESSION_DAYS * 86400))
+    return token
+
+
+def session_user(token):
+    row = token and db().execute(
+        "SELECT u.id, u.name, u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>?",
+        (digest(token), time.time())).fetchone()
+    return dict(zip(("id", "name", "role"), row)) if row else None
+
+
+def end_session(token):
+    db().execute("DELETE FROM sessions WHERE token=?", (digest(token),))
+
+
+def list_users():
+    return [dict(zip(("id", "name", "role"), r)) for r in db().execute("SELECT id, name, role FROM users ORDER BY id")]
+
+
+def delete_user(uid):
+    db().execute("DELETE FROM users WHERE id=? AND role<>'admin'", (uid,))
+
+
+def load_state(uid):
+    con = db()
+    prefs = con.execute("SELECT prefs FROM users WHERE id=?", (uid,)).fetchone()[0]
+    return {"prefs": json.loads(prefs),
+            "history": dict(con.execute("SELECT day, sentences FROM progress WHERE user_id=? ORDER BY day DESC LIMIT 60", (uid,))),
+            "done": dict(con.execute("SELECT story, times FROM listens WHERE user_id=?", (uid,)))}
+
+
+def save_prefs(uid, prefs):
+    text = json.dumps(prefs, ensure_ascii=False)
+    if len(text) <= 2000:   # 太長就不存；截斷會變成讀不回來的 JSON
+        db().execute("UPDATE users SET prefs=? WHERE id=?", (text, uid))
+
+
+def add_sentences(uid, day, count):
+    db().execute("INSERT INTO progress VALUES(?,?,?) ON CONFLICT DO UPDATE SET sentences=sentences+excluded.sentences",
+                 (uid, day, count))
+
+
+def add_listen(uid, story, times=1):
+    db().execute("INSERT INTO listens VALUES(?,?,?) ON CONFLICT DO UPDATE SET times=times+excluded.times",
+                 (uid, story, times))
+
+
+def main(argv):
+    import getpass
+    if argv[:1] == ["list"]:
+        for u in list_users():
+            print(u["name"], u["role"])
+        return
+    if argv[:1] == ["invite"]:
+        print(create_invite())
+        return
+    if len(argv) < 2 or argv[0] not in ("add", "passwd"):
+        sys.exit(__doc__)
+    first = getpass.getpass("密碼（至少 8 個字，畫面不顯示）: ")
+    if first != getpass.getpass("再輸入一次: "):
+        sys.exit("兩次不一樣，沒有寫入。")
+    try:
+        if argv[0] == "add":
+            create_user(argv[1], first, "admin" if "--admin" in argv else "member")
+        else:
+            row = db().execute("SELECT id FROM users WHERE name=?", (argv[1],)).fetchone()
+            if not row:
+                sys.exit("沒有這個使用者")
+            set_password(row[0], first)
+    except Problem as e:
+        sys.exit(str(e))
+    print("完成。")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

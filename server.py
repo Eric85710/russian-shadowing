@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """跟讀網頁與 API。不持有 Claude token；產文與刪除只寫成請求檔，交給 worker.py。"""
-import datetime, hashlib, hmac, json, os, threading, time
+import datetime, json, os, re, threading, time
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import userdb
 from common import (CLOCK, DATA, GENRES, LEVELS, LIB, MAX_PER_DAY, ROOT, STORY_ID, VOICES,
                     cost, enqueue, pending, read_json, write_json)
 
-PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
-OPEN_ACCESS = os.environ.get("OPEN_ACCESS") == "1"  # 不用密碼，任何訪客都能管理
-SESSION_DAYS = 30
+OPEN_ACCESS = os.environ.get("OPEN_ACCESS") == "1"  # 不用登入，任何訪客都能產文、刪除、改排程
+DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 STATIC = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
           "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
 STORY_FILES = {"meta.json": "application/json", "audio.mp3": "audio/mpeg",
@@ -18,16 +18,6 @@ STORY_FILES = {"meta.json": "application/json", "audio.mp3": "audio/mpeg",
 CSP = ("default-src 'self'; media-src 'self' blob:; img-src 'self' data:; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 failures, lock = {}, threading.Lock()
-
-
-def sign(expiry):
-    return hmac.new(PASSWORD.encode(), str(expiry).encode(), hashlib.sha256).hexdigest()
-
-
-def session_ok(value):
-    expiry, _, mac = value.partition(".")
-    return bool(PASSWORD) and expiry.isdigit() and int(expiry) > time.time() \
-        and hmac.compare_digest(mac.encode(), sign(int(expiry)).encode())
 
 
 def used_today():
@@ -58,20 +48,39 @@ class Handler(BaseHTTPRequestHandler):
     def error(self, status, message):
         self.send(status, {"error": message})
 
-    def unlocked(self):
-        if OPEN_ACCESS:
-            return True
+    def token(self):
         try:
             c = SimpleCookie(self.headers.get("Cookie", "")).get("rs")
         except CookieError:
-            return False
-        return bool(c) and session_ok(c.value)
+            return ""
+        return c.value if c else ""
+
+    def user(self):
+        return userdb.session_user(self.token())
+
+    def unlocked(self):
+        """能不能產文。"""
+        return OPEN_ACCESS or self.user() is not None
+
+    def is_admin(self):
+        """能不能刪除、改排程。"""
+        return OPEN_ACCESS or (self.user() or {}).get("role") == "admin"
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         if path in STATIC:
             name, ctype = STATIC[path]
             return self.send(200, (ROOT / "web" / name).read_bytes(), ctype)
+        if path == "/api/me":
+            user = self.user()
+            return self.send(200, {"user": user, "accounts": userdb.has_users()})
+        if path == "/api/state":
+            user = self.user()
+            return self.send(200, userdb.load_state(user["id"])) if user else self.error(401, "請先登入")
+        if path == "/api/users":
+            if (self.user() or {}).get("role") != "admin":
+                return self.error(403, "只有管理員能看")
+            return self.send(200, userdb.list_users())
         if path == "/api/status":
             return self.status()
         if path == "/api/usage":
@@ -95,14 +104,14 @@ class Handler(BaseHTTPRequestHandler):
             job = {"status": "queued"}
         if job and not unlocked:
             job = {k: job[k] for k in ("status", "stage", "done", "total", "started") if k in job}
-        self.send(200, {"now": time.time(), "ai": read_json(DATA / "provider.json", {"name": "claude", "search": True}), "configured": OPEN_ACCESS or bool(PASSWORD), "open": OPEN_ACCESS, "unlocked": unlocked, "job": job,
+        self.send(200, {"now": time.time(), "ai": read_json(DATA / "provider.json", {"name": "claude", "search": True}), "configured": OPEN_ACCESS or userdb.has_users(), "open": OPEN_ACCESS, "unlocked": unlocked, "admin": self.is_admin(), "job": job,
                         "schedule": read_json(DATA / "schedule.json",
                                               {"enabled": False, "time": "07:17", "level": "A0"}),
                         "left": max(0, MAX_PER_DAY - used_today())})
 
     def usage(self):
         if not self.unlocked():
-            return self.error(401, "請先輸入密碼")
+            return self.error(401, "請先登入")
         levels, seconds = {}, 0
         for e in read_json(LIB / "index.json", []):
             levels[e.get("level", "")] = levels.get(e.get("level", ""), 0) + 1
@@ -118,44 +127,124 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(415, "請用 JSON")
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 <= size <= 2048:
+            if not 0 <= size <= (32768 if self.path == "/api/import" else 2048):
                 return self.error(413, "內容太長")
             body = json.loads(self.rfile.read(size) or b"{}")
             assert isinstance(body, dict)
         except (ValueError, AssertionError):
             return self.error(400, "格式錯誤")
-        if self.path == "/api/login":
-            return self.login(body)
-        if self.path == "/api/logout":
-            return self.send(200, {}, headers=[("Set-Cookie", "rs=; Path=/; Max-Age=0")])
-        if not self.unlocked():
-            return self.error(401, "請先輸入密碼")
+        public = {"/api/login": self.login, "/api/register": self.register, "/api/logout": self.logout}
+        if self.path in public:
+            return public[self.path](body)
+        mine = {"/api/password": self.password, "/api/progress": self.progress, "/api/prefs": self.prefs,
+                "/api/import": self.import_guest, "/api/invite": self.invite, "/api/users/delete": self.delete_user}
+        if self.path in mine:
+            user = self.user()
+            return mine[self.path](body, user) if user else self.error(401, "請先登入")
         route = {"/api/generate": self.generate, "/api/schedule": self.schedule,
                  "/api/delete": self.delete}.get(self.path)
         if not route:
             return self.error(404, "找不到這個功能")
+        if not self.unlocked():
+            return self.error(401, "請先登入")
+        if route != self.generate and not self.is_admin():
+            return self.error(403, "只有管理員能做這件事")
         with lock:
             route(body)
 
-    def login(self, body):
-        if not PASSWORD:
-            return self.error(403, "伺服器還沒設定密碼")
-        ip = self.headers.get("X-Real-IP") or self.client_address[0]
-        with lock:
-            recent = [t for t in failures.get(ip, []) if t > time.time() - 600]
-            if len(recent) >= 5:
-                return self.error(429, "錯太多次，請十分鐘後再試")
-            given = str(body.get("password", ""))
-            if not hmac.compare_digest(given.encode(), PASSWORD.encode()):
-                failures[ip] = recent + [time.time()]
-                return self.error(401, "密碼不對")
-            failures.pop(ip, None)
-        expiry = int(time.time()) + SESSION_DAYS * 86400
-        secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
-        self.send(200, {}, headers=[("Set-Cookie",
-                  f"rs={expiry}.{sign(expiry)}; Path=/; HttpOnly; SameSite=Strict; "
-                  f"Max-Age={SESSION_DAYS * 86400}{secure}")])
+    # ---------- 帳號 ----------
+    def client(self):
+        return self.headers.get("X-Real-IP") or self.client_address[0]
 
+    def throttled(self):
+        """同一來源十分鐘內錯 5 次就先擋下。"""
+        with lock:
+            recent = [t for t in failures.get(self.client(), []) if t > time.time() - 600]
+            failures[self.client()] = recent
+        return len(recent) >= 5
+
+    def failed(self):
+        with lock:
+            failures.setdefault(self.client(), []).append(time.time())
+
+    def signed_in(self, uid):
+        secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
+        self.send(200, {}, headers=[("Set-Cookie", f"rs={userdb.start_session(uid)}; Path=/; HttpOnly; "
+                                     f"SameSite=Strict; Max-Age={userdb.SESSION_DAYS * 86400}{secure}")])
+
+    def login(self, body):
+        if self.throttled():
+            return self.error(429, "錯太多次，請十分鐘後再試")
+        uid = userdb.verify(str(body.get("name", "")), str(body.get("password", "")))
+        if uid is None:
+            self.failed()
+            return self.error(401, "名稱或密碼不對")
+        self.signed_in(uid)
+
+    def register(self, body):
+        if self.throttled():
+            return self.error(429, "錯太多次，請十分鐘後再試")
+        try:
+            uid = userdb.register(str(body.get("name", "")), str(body.get("password", "")), str(body.get("invite", "")))
+        except userdb.Problem as e:
+            self.failed()
+            return self.error(400, str(e))
+        self.signed_in(uid)
+
+    def logout(self, body):
+        userdb.end_session(self.token())
+        self.send(200, {}, headers=[("Set-Cookie", "rs=; Path=/; Max-Age=0")])
+
+    def password(self, body, user):
+        if self.throttled():
+            return self.error(429, "錯太多次，請十分鐘後再試")
+        if userdb.verify(user["name"], str(body.get("old", ""))) is None:
+            self.failed()
+            return self.error(401, "目前的密碼不對")
+        try:
+            userdb.set_password(user["id"], str(body.get("new", "")))
+        except userdb.Problem as e:
+            return self.error(400, str(e))
+        self.signed_in(user["id"])
+
+    def progress(self, body, user):
+        day, count, story = str(body.get("day", "")), body.get("sentences", 0), str(body.get("story", ""))
+        if DAY.fullmatch(day) and type(count) is int and 0 < count <= 1000:
+            userdb.add_sentences(user["id"], day, count)
+        if STORY_ID.match(story):
+            userdb.add_listen(user["id"], story)
+        self.send(200, {})
+
+    def prefs(self, body, user):
+        userdb.save_prefs(user["id"], body)
+        self.send(200, {})
+
+    def import_guest(self, body, user):
+        """第一次登入時，把這台裝置上訪客的紀錄搬進帳號。帳號已有紀錄就不動。"""
+        now = userdb.load_state(user["id"])
+        history, done = body.get("history"), body.get("done")
+        if not now["history"] and not now["done"]:
+            for day, n in list(history.items())[:60] if isinstance(history, dict) else []:
+                if DAY.fullmatch(day) and type(n) is int and 0 < n <= 100000:
+                    userdb.add_sentences(user["id"], day, n)
+            for sid, n in list(done.items())[:500] if isinstance(done, dict) else []:
+                if STORY_ID.match(sid) and type(n) is int and 0 < n <= 100000:
+                    userdb.add_listen(user["id"], sid, n)
+        self.send(200, {})
+
+    def invite(self, body, user):
+        if user["role"] != "admin":
+            return self.error(403, "只有管理員能邀請")
+        self.send(200, {"code": userdb.create_invite(), "days": userdb.INVITE_DAYS})
+
+    def delete_user(self, body, user):
+        if user["role"] != "admin":
+            return self.error(403, "只有管理員能移除帳號")
+        if type(body.get("id")) is int:
+            userdb.delete_user(body["id"])
+        self.send(200, {})
+
+    # ---------- 故事 ----------
     def generate(self, body):
         level, voice = body.get("level"), body.get("voice", "female")
         genre = body.get("genre", "story")
@@ -171,7 +260,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(409, "正在產生上一篇，請稍等")
         if used_today() + cost(genre, level) > MAX_PER_DAY:
             return self.error(429, "今天的額度不夠了（長文算 3 篇），明天再來")
-        enqueue({"type": "generate", "genre": genre, "level": level, "voice": voice, "topic": topic})
+        enqueue({"type": "generate", "genre": genre, "level": level, "voice": voice, "topic": topic,
+                 "by": (self.user() or {}).get("name", "")})
         self.send(202, {})
 
     def schedule(self, body):

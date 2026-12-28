@@ -52,7 +52,7 @@ def generate(req, state):
     log = read_json(DATA / "usage.json", [])
     log.insert(0, {"time": datetime.datetime.now().isoformat(timespec="minutes"), "genre": genre,
                    "level": req["level"], "topic": req["topic"], "title": job.get("title", ""),
-                   "status": job["status"], "seconds": round(time.time() - started), **used})
+                   "status": job["status"], "by": req.get("by", ""), "seconds": round(time.time() - started), **used})
     write_json(DATA / "usage.json", log[:200])
 
 

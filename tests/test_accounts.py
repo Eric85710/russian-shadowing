@@ -1,0 +1,127 @@
+"""帳號與權限：啟動一個真的伺服器（不連任何 AI）。執行：python3 -m unittest discover tests"""
+import http.client, json, os, sys, tempfile, threading, unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import server, userdb
+
+
+class Accounts(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        userdb.PATH = Path(self.tmp.name) / "users.db"
+        server.OPEN_ACCESS = False
+        server.failures.clear()
+        server.Handler.log_message = lambda *a: None
+        self.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+        userdb.create_user("爸爸", "admin-pass-1", "admin")
+
+    def call(self, path, body=None, cookie="", ip="10.0.0.1"):
+        con = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=10)
+        headers = {"Cookie": cookie, "X-Real-IP": ip, "Content-Type": "application/json"}
+        con.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
+        r = con.getresponse()
+        data, new = json.loads(r.read() or b"{}"), r.headers.get("Set-Cookie", "").split(";")[0]
+        con.close()
+        return r.status, data, new
+
+    def login(self, name="爸爸", password="admin-pass-1"):
+        status, _, cookie = self.call("/api/login", {"name": name, "password": password})
+        self.assertEqual(status, 200)
+        return cookie
+
+    def member(self):
+        code = self.call("/api/invite", {}, self.login())[1]["code"]
+        status, _, cookie = self.call("/api/register", {"name": "kid", "password": "kid-pass-1", "invite": code})
+        self.assertEqual(status, 200)
+        return cookie, code
+
+    def test_visitor_cannot_change_anything(self):
+        for path in ("generate", "delete", "schedule", "invite", "progress", "prefs", "users/delete"):
+            self.assertEqual(self.call("/api/" + path, {})[0], 401, path)
+        self.assertEqual(self.call("/api/users")[0], 403)
+        self.assertEqual(self.call("/api/state")[0], 401)
+
+    def test_first_registration_becomes_admin(self):
+        userdb.PATH = Path(self.tmp.name) / "empty.db"
+        for name, role in (("first", "admin"), ("second", "member")):
+            body = {"name": name, "password": "long-enough", "invite": userdb.create_invite()}
+            cookie = self.call("/api/register", body)[2]
+            self.assertEqual(self.call("/api/me", cookie=cookie)[1]["user"]["role"], role)
+
+    def test_register_needs_unused_invite(self):
+        new = {"name": "x2", "password": "long-enough"}
+        self.assertEqual(self.call("/api/register", {**new, "invite": "guess"})[0], 400)
+        _, code = self.member()
+        self.assertEqual(self.call("/api/register", {**new, "invite": code})[0], 400)
+
+    def test_failed_register_keeps_invite(self):
+        code = userdb.create_invite()
+        self.assertEqual(self.call("/api/register", {"name": "爸爸", "password": "long-enough", "invite": code})[0], 400)
+        self.assertEqual(self.call("/api/register", {"name": "mom", "password": "short", "invite": code})[0], 400)
+        self.assertEqual(self.call("/api/register", {"name": "mom", "password": "long-enough", "invite": code})[0], 200)
+
+    def test_bad_names(self):
+        for name in ("a", "ab\n", "<b>", "x" * 21):
+            with self.assertRaises(userdb.Problem):
+                userdb.create_user(name, "long-enough")
+
+    def test_member_limits(self):
+        kid, _ = self.member()
+        self.assertEqual(self.call("/api/status", cookie=kid)[1]["admin"], False)
+        for path in ("delete", "schedule", "invite", "users/delete"):
+            self.assertEqual(self.call("/api/" + path, {"id": 1}, kid)[0], 403, path)
+        self.assertEqual(self.call("/api/users", cookie=kid)[0], 403)
+
+    def test_progress_is_per_user(self):
+        kid, _ = self.member()
+        dad = self.login()
+        self.call("/api/progress", {"day": "2026-01-02", "sentences": 3}, kid)
+        self.call("/api/progress", {"day": "2026-01-02", "sentences": 2}, kid)
+        self.call("/api/prefs", {"accent": "green"}, kid)
+        self.call("/api/prefs", {"big": "x" * 1990}, kid)   # 太長：不存，原本的保留
+        state = self.call("/api/state", cookie=kid)[1]
+        self.assertEqual((state["history"], state["prefs"]), ({"2026-01-02": 5}, {"accent": "green"}))
+        self.assertEqual(self.call("/api/state", cookie=dad)[1]["history"], {})
+
+    def test_import_only_into_empty_account(self):
+        kid, _ = self.member()
+        self.call("/api/import", {"history": {"2026-01-01": 4, "bad": 1}, "done": {}}, kid)
+        self.call("/api/import", {"history": {"2026-01-03": 9}, "done": {}}, kid)
+        self.assertEqual(self.call("/api/state", cookie=kid)[1]["history"], {"2026-01-01": 4})
+
+    def test_password_change_and_logout_end_sessions(self):
+        first, second = self.login(), self.login()
+        status, _, new = self.call("/api/password", {"old": "admin-pass-1", "new": "admin-pass-2"}, first)
+        self.assertEqual(status, 200)
+        self.assertIsNone(self.call("/api/me", cookie=second)[1]["user"])
+        self.call("/api/logout", {}, new)
+        self.assertIsNone(self.call("/api/me", cookie=new)[1]["user"])
+
+    def test_removed_member_is_signed_out(self):
+        kid, _ = self.member()
+        uid = self.call("/api/me", cookie=kid)[1]["user"]["id"]
+        self.call("/api/users/delete", {"id": uid}, self.login())
+        self.assertIsNone(self.call("/api/me", cookie=kid)[1]["user"])
+
+    def test_lockout(self):
+        for _ in range(5):
+            self.assertEqual(self.call("/api/login", {"name": "爸爸", "password": "nope"})[0], 401)
+        self.assertEqual(self.call("/api/login", {"name": "爸爸", "password": "admin-pass-1"})[0], 429)
+        self.assertEqual(self.call("/api/login", {"name": "爸爸", "password": "admin-pass-1"}, ip="10.0.0.2")[0], 200)
+
+    def test_nothing_secret_stored_in_plain_text(self):
+        cookie = self.login()
+        code = userdb.create_invite()
+        userdb.db().execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        raw = userdb.PATH.read_bytes()
+        for secret in ("admin-pass-1", cookie[3:], code):
+            self.assertNotIn(secret.encode(), raw)
+
+
+if __name__ == "__main__":
+    unittest.main()

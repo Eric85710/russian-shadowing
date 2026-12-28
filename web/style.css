@@ -168,6 +168,20 @@ pre{white-space:pre-wrap;background:var(--surface);padding:10px;border-radius:8p
 .swatch[aria-pressed=true]{background:var(--secondary-box);color:var(--on-secondary-box);border-color:var(--primary);font-weight:600}
 .swatch[aria-pressed=true] i::after{content:"✓";display:block;color:#fff;font-style:normal;font-size:1.2rem;line-height:40px;text-align:center}
 
+.auth{max-width:440px;width:100%;margin-top:clamp(0px,5vh,48px)}
+.account form{display:flex;flex-direction:column;gap:12px;margin-top:12px}
+.account form[hidden]{display:none}
+.account input{display:block;width:100%;margin-top:4px}
+.account summary{cursor:pointer;min-height:40px;display:flex;align-items:center;margin-top:8px;color:var(--primary);font-weight:600}
+#copyInvite{width:100%}
+#copyInvite[hidden]{display:none}
+#accountBtn{max-width:8em;padding:0 14px;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;line-height:40px}
+.account .msg:empty{display:none}
+.account code{background:var(--surface);padding:2px 6px;border-radius:6px;overflow-wrap:anywhere}
+.code{font:600 .95rem ui-monospace,Consolas,monospace;text-align:center;background:var(--surface);border-radius:12px;padding:12px;margin:8px 0;user-select:all;overflow-wrap:anywhere}
+.members{list-style:none;margin:8px 0 0;padding:0}
+.members li{display:flex;align-items:center;justify-content:space-between;min-height:44px}
+
 /* 下拉選單：支援可自訂 select 的瀏覽器用網站樣式，其他（如 iOS Safari）用系統選單 */
 @supports (appearance:base-select){
   select,::picker(select){appearance:base-select}
@@ -369,3 +383,4 @@ dialog[open]::backdrop{opacity:1;transition-duration:.35s}
   *,*::before,*::after,::backdrop{animation-duration:.01ms!important;animation-delay:0ms!important;transition-duration:.01ms!important}
 }
 @supports (appearance:base-select){@media (prefers-reduced-motion:reduce){::picker(select){transition-duration:.01ms!important}}}
+@media (max-width:600px){#accountBtn{line-height:44px}}
