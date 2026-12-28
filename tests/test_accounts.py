@@ -108,6 +108,25 @@ class Accounts(unittest.TestCase):
         self.call("/api/users/delete", {"id": uid}, self.login())
         self.assertIsNone(self.call("/api/me", cookie=kid)[1]["user"])
 
+    def test_shares(self):
+        lib = Path(self.tmp.name) / "lib"
+        (lib / "2026-01-01-aaaaaaaa").mkdir(parents=True)
+        (lib / "2026-01-01-aaaaaaaa" / "meta.json").write_text("{}")
+        (lib / "index.json").write_text(json.dumps([{"id": "2026-01-01-aaaaaaaa", "title": "Дом", "level": "A0"}]))
+        old, server.LIB = server.LIB, lib
+        self.addCleanup(setattr, server, "LIB", old)
+        kid, _ = self.member()
+        dad, story = self.login(), {"story": "2026-01-01-aaaaaaaa"}
+        self.assertEqual(self.call("/api/share", story)[0], 401)
+        self.assertEqual(self.call("/api/shares")[0], 401)
+        self.assertEqual(self.call("/api/share", {"story": "2026-01-01-bbbbbbbb"}, kid)[0], 404)
+        self.assertEqual(self.call("/api/share", story, dad)[0], 200)
+        self.call("/api/unshare", story, kid)   # 別人分享的，成員移不掉
+        rows = self.call("/api/shares", cookie=kid)[1]
+        self.assertEqual([(r["title"], r["by"], r["removable"]) for r in rows], [("Дом", "爸爸", False)])
+        self.call("/api/unshare", story, dad)
+        self.assertEqual(self.call("/api/shares", cookie=dad)[1], [])
+
     def test_lockout(self):
         for _ in range(5):
             self.assertEqual(self.call("/api/login", {"name": "爸爸", "password": "nope"})[0], 401)

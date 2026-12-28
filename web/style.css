@@ -235,6 +235,10 @@ pre{white-space:pre-wrap;background:var(--surface);padding:10px;border-radius:8p
 .log span{flex:none;color:var(--muted)}
 .log span.bad{color:var(--error)}
 .log small{color:var(--muted)}
+.shares a{color:var(--primary);font-weight:600}
+.shares .actions{margin-top:8px;justify-content:flex-start}
+.shareMsg{overflow-wrap:anywhere}
+.shareMsg:empty{display:none}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:6px 20px;margin:0}
 .keys dt{font-weight:600}.keys dd{margin:0;color:var(--muted)}
 

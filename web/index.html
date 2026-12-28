@@ -76,8 +76,10 @@
         <div class="actions">
           <a id="dlMp3" class="btn" download>下載 MP3</a>
           <a id="dlSrt" class="btn" download>下載字幕</a>
+          <button id="share">分享</button>
           <button id="remove" class="danger" hidden>刪除這篇</button>
         </div>
+        <p id="shareMsg" class="sub shareMsg" aria-live="polite"></p>
       </section>
 
       <section class="card wide" aria-labelledby="hText">
@@ -102,6 +104,10 @@
     <section class="card tile"><h2>故事庫</h2><output id="uStories" class="big"></output><p id="uLevels" class="sub"></p></section>
     <section class="card tile"><h2>用量估計</h2><output id="uCost" class="big"></output><p id="uTokens" class="sub"></p></section>
   </div>
+  <section id="shareCard" class="card" hidden><h2>分享中</h2>
+    <ul id="shares" class="log shares"></ul>
+    <p class="sub">分享連結會直接打開那一篇。故事庫是公開的，從清單移除後舊連結仍然打得開。</p>
+  </section>
   <section class="card"><h2>最近 14 天跟讀句數</h2><ol id="chart" class="chart"></ol></section>
   <section class="card"><h2>產文紀錄</h2><ul id="log" class="log"></ul>
     <p class="sub">金額是換算成 API 價格的估計值，訂閱不會另外收費。<span id="claudeUsage">訂閱的剩餘用量請看 <a href="https://claude.ai/settings/usage" target="_blank" rel="noopener noreferrer">claude.ai 的用量頁</a>。</span></p></section>

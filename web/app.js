@@ -10,7 +10,7 @@ const store = {
 };
 const prefs = Object.assign({ mode: 'shadow', repeat: 3, pause: 1.4, speed: 1, stress: true, zh: 'show', note: true }, store.get('prefs', {}));
 const done = store.get('done', {});
-let list = [], story = null, S = [], cur = 0, plays = 1, waiting = null, handled = false;
+let linked = null, list = [], story = null, S = [], cur = 0, plays = 1, waiting = null, handled = false;
 let abPick = false, a = null, b = null, loadSeq = 0, audioUrl = null;
 
 const today = () => new Date().toLocaleDateString('sv');
@@ -84,7 +84,9 @@ async function refresh(select) {
     list = await r.json();
   } catch { return showEmpty('讀不到故事庫，請重新整理頁面。'); }
   drawLibrary();
-  const want = [select, story?.id, store.get('last'), list[0]?.id].find(id => list.some(e => e.id === id));
+  const asked = linked; linked = null;
+  const want = [select, asked, story?.id, store.get('last'), list[0]?.id].find(id => list.some(e => e.id === id));
+  $('shareMsg').textContent = asked && want !== asked ? '分享的那篇文章已經刪除了。' : '';
   if (!want) return showEmpty('還沒有故事。按右上角「產生故事」建立第一篇。');
   if (want !== story?.id) await load(want);
 }
@@ -104,6 +106,7 @@ async function load(id) {
   audio.src = audioUrl = URL.createObjectURL(blob);
   story = meta; S = meta.sentences; cur = 0; a = b = null; abPick = false; plays = 1;
   store.set('last', id);
+  if (!$('shareMsg').textContent.startsWith('分享的那篇')) $('shareMsg').textContent = '';
   $('empty').hidden = true; $('player').hidden = false;
   $('title').textContent = meta.title; $('titleZh').textContent = `${meta.title_zh || ''}　${meta.level || ''}`;
   drawSources(meta);
@@ -371,6 +374,10 @@ function route() {
     $('upCode').value = name.slice(9); authTab('up'); name = 'account';
     history.replaceState(null, '', '#account');
   }
+  if (name.startsWith('s=')) {   // 分享連結：打開那一篇
+    linked = name.slice(2); history.replaceState(null, '', '#story');
+    if (list.length) refresh();
+  }
   view = ['usage', 'settings', 'account'].includes(name) ? name : 'story';
   if (view !== 'story') halt();
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== 'view-' + view;
@@ -493,7 +500,40 @@ function drawChart() {
   [...$('chart').querySelectorAll('i')].forEach((bar, i) => motion(bar, [{ scale: '1 0' }, { scale: '1 1' }],
     { duration: 600, delay: i * 25, easing: css('--ease-enter'), fill: 'backwards' }));
 }
+/* ---------- 分享 ---------- */
+const shareUrl = id => `${location.origin}${location.pathname}#s=${id}`;
+async function copyText(text) { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } }
+$('share').onclick = async () => {
+  if (!story) return;
+  const id = story.id, url = shareUrl(id);
+  if (navigator.share && matchMedia('(pointer:coarse)').matches) {   // 手機用系統的分享選單
+    try { await navigator.share({ title: story.title, url }); $('shareMsg').textContent = ''; }
+    catch (e) { if (e.name === 'AbortError') return; $('shareMsg').textContent = url; }
+  } else $('shareMsg').textContent = await copyText(url) ? '連結已複製，貼給想分享的人。' : url;
+  if (uid) api('share', { story: id }).catch(() => {});   // 登入的人分享的會列在用量頁
+};
+async function drawShares() {
+  $('shareCard').hidden = !uid;
+  if (!uid) return;
+  let rows; try { rows = await api('shares'); } catch { return; }
+  $('shares').replaceChildren(...(rows.length ? rows.map(r => {
+    const li = el('li'), top = el('div'), link = el('a', '', r.title), bar = el('div', 'actions');
+    link.href = `#s=${r.story}`; link.lang = 'ru';
+    top.append(link, el('span', '', r.level));
+    const copy = el('button', '', '複製連結'); copy.type = 'button';
+    copy.onclick = async () => { copy.textContent = await copyText(shareUrl(r.story)) ? '已複製' : shareUrl(r.story); };
+    bar.append(copy);
+    if (r.removable) {
+      const x = el('button', 'danger', '從清單移除'); x.type = 'button';
+      x.onclick = async () => { await api('unshare', { story: r.story }); drawShares(); };
+      bar.append(x);
+    }
+    li.append(top, el('small', '', `${r.by} 分享於 ${new Date(r.created * 1000).toLocaleDateString('zh-TW')}`), bar);
+    return li;
+  }) : [el('li', '', '還沒有分享中的文章。在故事頁按「分享」就會出現在這裡。')]));
+}
 async function drawUsage() {
+  drawShares();
   drawChart(); $('usageMsg').textContent = '';
   let u; try { u = await api('usage'); } catch (e) { $('usageMsg').textContent = e.message; return; }
   $('uQuota').textContent = `${u.used} / ${u.limit}`; $('uMeter').style.width = Math.min(100, u.used / u.limit * 100) + '%';

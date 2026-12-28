@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS progress(
 CREATE TABLE IF NOT EXISTS listens(
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, story TEXT NOT NULL, times INTEGER NOT NULL,
   PRIMARY KEY(user_id, story)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS shares(
+  story TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created INTEGER NOT NULL
+) WITHOUT ROWID;
 """
 local = threading.local()
 ready, setup = set(), threading.Lock()   # 建表每個檔案只做一次
@@ -175,6 +178,21 @@ def add_sentences(uid, day, count):
 def add_listen(uid, story, times=1):
     db().execute("INSERT INTO listens VALUES(?,?,?) ON CONFLICT DO UPDATE SET times=times+excluded.times",
                  (uid, story, times))
+
+
+def add_share(uid, story):
+    """同一篇只記一次，保留第一位分享者。"""
+    db().execute("INSERT OR IGNORE INTO shares VALUES(?,?,?)", (story, uid, int(time.time())))
+
+
+def list_shares():
+    rows = db().execute("SELECT s.story, s.user_id, u.name, s.created FROM shares s JOIN users u ON u.id=s.user_id "
+                        "ORDER BY s.created DESC")
+    return [dict(zip(("story", "user_id", "by", "created"), r)) for r in rows]
+
+
+def remove_share(story, uid, admin=False):
+    db().execute("DELETE FROM shares WHERE story=? AND (user_id=? OR ?)", (story, uid, admin))
 
 
 def main(argv):

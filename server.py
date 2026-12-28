@@ -81,6 +81,9 @@ class Handler(BaseHTTPRequestHandler):
             if (self.user() or {}).get("role") != "admin":
                 return self.error(403, "只有管理員能看")
             return self.send(200, userdb.list_users())
+        if path == "/api/shares":
+            user = self.user()
+            return self.shares(user) if user else self.error(401, "請先登入")
         if path == "/api/status":
             return self.status()
         if path == "/api/usage":
@@ -137,7 +140,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in public:
             return public[self.path](body)
         mine = {"/api/password": self.password, "/api/progress": self.progress, "/api/prefs": self.prefs,
-                "/api/import": self.import_guest, "/api/invite": self.invite, "/api/users/delete": self.delete_user}
+                "/api/share": self.share, "/api/unshare": self.unshare, "/api/import": self.import_guest, "/api/invite": self.invite, "/api/users/delete": self.delete_user}
         if self.path in mine:
             user = self.user()
             return mine[self.path](body, user) if user else self.error(401, "請先登入")
@@ -242,6 +245,25 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(403, "只有管理員能移除帳號")
         if type(body.get("id")) is int:
             userdb.delete_user(body["id"])
+        self.send(200, {})
+
+    # ---------- 分享 ----------
+    def shares(self, user):
+        stories = {e.get("id"): e for e in read_json(LIB / "index.json", [])}
+        self.send(200, [{"story": r["story"], "title": stories[r["story"]].get("title", ""),
+                         "level": stories[r["story"]].get("level", ""), "by": r["by"], "created": r["created"],
+                         "removable": r["user_id"] == user["id"] or user["role"] == "admin"}
+                        for r in userdb.list_shares() if r["story"] in stories])   # 已刪除的故事不列
+
+    def share(self, body, user):
+        story = str(body.get("story", ""))
+        if not STORY_ID.match(story) or not (LIB / story / "meta.json").is_file():
+            return self.error(404, "找不到這篇文章")
+        userdb.add_share(user["id"], story)
+        self.send(200, {})
+
+    def unshare(self, body, user):
+        userdb.remove_share(str(body.get("story", "")), user["id"], user["role"] == "admin")
         self.send(200, {})
 
     # ---------- 故事 ----------
