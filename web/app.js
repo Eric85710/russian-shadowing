@@ -247,10 +247,30 @@ async function api(path, body) {
   if (!r.ok) throw new Error(data.error || '伺服器沒有回應，請稍後再試');
   return data;
 }
+function drawProgress() {
+  const job = status.job || {}, busy = ['queued', 'running'].includes(job.status);
+  const step = !busy ? (job.status === 'done' ? 3 : -1) : { voice: 1, merge: 2 }[job.stage] ?? 0;
+  [...$('steps').children].forEach((li, i) => { li.classList.toggle('done', i < step); li.toggleAttribute('aria-current', busy && i === step); });
+  // 寫文章是在等 AI 回覆，沒有百分比可報，用流動的進度條
+  const waiting = busy && step === 0, pct = !busy ? (job.status === 'done' ? 100 : 0)
+    : step === 1 ? Math.round(job.done / job.total * 100) : step === 2 ? 100 : 0;
+  const bar = $('progBar'), fill = bar.firstChild;
+  bar.classList.toggle('flow', waiting); fill.style.width = waiting ? '' : pct + '%';
+  if (waiting) bar.removeAttribute('aria-valuenow'); else bar.setAttribute('aria-valuenow', pct);
+  const secs = busy && job.started ? `（已經 ${Math.max(0, Math.round(status.now - job.started))} 秒）` : '';
+  $('progText').textContent = job.status === 'queued' ? '排隊中，馬上開始。'
+    : busy && step === 0 ? `AI 正在寫文章，長文可能要幾分鐘${secs}`
+    : busy && step === 1 ? `合成語音第 ${job.done + 1} / ${job.total} 句，${pct}%${secs}`
+    : busy ? `正在整理音檔${secs}`
+    : job.status === 'done' ? `上一篇「${job.title || ''}」已完成。`
+    : job.status === 'failed' ? `上一篇沒有產生成功：${job.error || '請再試一次'}`
+    : '目前沒有正在產生的文章。';
+}
 async function poll(fill) {
   clearTimeout(polling);
   try { status = await api('status'); } catch (e) { $('genMsg').textContent = e.message; polling = setTimeout(poll, 5000); return; }
   const busy = ['queued', 'running'].includes(status.job?.status);
+  drawProgress();
   $('setup').hidden = status.configured; $('login').hidden = !status.configured || status.unlocked; $('admin').hidden = !status.unlocked;
   $('remove').hidden = !status.unlocked; $('logout').hidden = status.open; $('schedCard').hidden = !status.unlocked;
   for (const o of $('genre').options) o.disabled = o.value !== 'story' && status.ai?.search === false;
@@ -259,12 +279,15 @@ async function poll(fill) {
   $('makeBtn').disabled = busy || !status.left; $('makeBtn').textContent = busy ? '產生中…' : '產生故事';
   $('openGen').textContent = busy ? '產生中…' : '產生故事';
   if (fill) { $('sOn').checked = status.schedule.enabled; $('sTime').value = status.schedule.time; $('sLevel').value = status.schedule.level; }
-  if (busy) { watching = true; if (status.unlocked) $('genMsg').textContent = '正在寫作和合成語音。短故事約一分鐘，長文可能要幾分鐘，可以先關閉視窗。'; polling = setTimeout(poll, 3000); }
+  if (busy) { watching = true; if (status.unlocked) $('genMsg').textContent = '正在寫作和合成語音，可以關閉視窗，到「用量」頁看進度。'; polling = setTimeout(poll, 1500); }
   else if (watching) {
     watching = false;
     if (status.job?.status === 'done') { $('genMsg').textContent = `已產生「${status.job.title}」`; $('gen').close(); await refresh(status.job.story_id); $('hint').textContent = '新故事好了，按播放開始'; }
     else $('genMsg').textContent = '沒有產生成功：' + (status.job?.error || '請再試一次');
+    if (view === 'usage') drawUsage();
   }
+  // 停在用量頁時持續更新，排程或別的裝置開始產文也看得到
+  if (!busy && view === 'usage') polling = setTimeout(poll, 5000);
 }
 const submit = (id, fn, msg = 'genMsg') => $(id).addEventListener('submit', async e => { e.preventDefault(); $(msg).textContent = ''; try { await fn(); } catch (err) { $(msg).textContent = err.message; } });
 submit('login', async () => { await api('login', { password: $('password').value }); $('password').value = ''; await poll(true); });
@@ -339,7 +362,7 @@ function route() {
   document.body.dataset.view = view;
   slide(document.querySelector('.nav'));
   scrollTo(0, 0);
-  if (view === 'usage') drawUsage();
+  if (view === 'usage') { drawUsage(); poll(); }
   if (view === 'settings') { $('schedMsg').textContent = ''; poll(true); }
 }
 const GENRE = { story: '分級故事', news: '時事分析', tech: '技術文章' };

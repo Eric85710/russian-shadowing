@@ -13,9 +13,14 @@ def generate(req, state):
     count = state["today"]["count"] if state.get("today", {}).get("date") == today else 0
     genre = req.get("genre", "story")
     state["today"] = {"date": today, "count": count + cost(genre, req["level"])}
-    job = state["job"] = {"status": "running", "level": req["level"], "topic": req["topic"]}
-    write_json(STATE, state)
     started, used = time.time(), {}
+    job = state["job"] = {"status": "running", "level": req["level"], "topic": req["topic"], "started": started}
+
+    def report(stage, done=0, total=0):   # 網頁的進度條讀這裡
+        job.update(stage=stage, done=done, total=total)
+        write_json(STATE, state)
+
+    report("writing")
     try:
         before = {e["id"] for e in pipeline.load_index()}
         for attempt in (1, 2):
@@ -35,7 +40,7 @@ def generate(req, state):
             except ValueError:
                 if attempt == 2:
                     raise
-        asyncio.run(pipeline.build(story, VOICES[req["voice"]], "-10%"))
+        asyncio.run(pipeline.build(story, VOICES[req["voice"]], "-10%", report))
         new = [e for e in pipeline.load_index() if e["id"] not in before]
         if not new:
             raise ValueError("這篇和舊故事重複，請再試一次")

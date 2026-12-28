@@ -94,8 +94,8 @@ class Handler(BaseHTTPRequestHandler):
         if pending("generate"):
             job = {"status": "queued"}
         if job and not unlocked:
-            job = {"status": job["status"]}
-        self.send(200, {"ai": read_json(DATA / "provider.json", {"name": "claude", "search": True}), "configured": OPEN_ACCESS or bool(PASSWORD), "open": OPEN_ACCESS, "unlocked": unlocked, "job": job,
+            job = {k: job[k] for k in ("status", "stage", "done", "total", "started") if k in job}
+        self.send(200, {"now": time.time(), "ai": read_json(DATA / "provider.json", {"name": "claude", "search": True}), "configured": OPEN_ACCESS or bool(PASSWORD), "open": OPEN_ACCESS, "unlocked": unlocked, "job": job,
                         "schedule": read_json(DATA / "schedule.json",
                                               {"enabled": False, "time": "07:17", "level": "A0"}),
                         "left": max(0, MAX_PER_DAY - used_today())})

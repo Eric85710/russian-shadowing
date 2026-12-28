@@ -169,6 +169,15 @@ pre{white-space:pre-wrap;background:var(--surface);padding:10px;border-radius:8p
 .tile .sub{margin:6px 0 0;font-size:.85rem}
 .meter{height:8px;border-radius:4px;background:var(--card-high);overflow:hidden;margin-top:8px}
 .meter i{display:block;height:100%;width:0;background:var(--primary)}
+.meter.prog{height:12px;border-radius:6px}
+.meter.prog i{border-radius:6px;transition:width .6s var(--ease)}
+.meter.flow i{width:35%;animation:flow 1.4s var(--ease) infinite}
+@keyframes flow{from{translate:-100% 0}to{translate:290% 0}}
+.steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center;font-size:.9rem;color:var(--muted)}
+.steps li{padding:6px 4px;border-radius:16px;background:var(--surface);transition:background-color .3s var(--ease),color .3s var(--ease)}
+.steps li.done{color:var(--on-surface)}
+.steps li.done::before{content:"✓ "}
+.steps li[aria-current]{background:var(--secondary-box);color:var(--on-secondary-box);font-weight:600}
 .chart{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:2px;text-align:center}
 .chart li{display:flex;flex-direction:column;gap:4px}
 .chart b{font-size:.75rem;font-weight:500;min-height:1.4em}

@@ -113,16 +113,19 @@ def stamp(t):
 def srt(sents):
     return "".join(f"{n}\n{stamp(s['start'])} --> {stamp(s['end'])}\n{s['ru']}\n\n" for n, s in enumerate(sents, 1))
 
-async def render(sentences, voice, rate, td, out):
+async def render(sentences, voice, rate, td, out, progress=None):
     """逐句合成並串成 out；時間軸由實際音檔長度算出。"""
     parts, t, sents = [], 0.0, []
+    report = progress or (lambda *a: None)   # (階段, 完成數, 總數)
     for i, s in enumerate(sentences):
+        report("voice", i, len(sentences))
         mp3, wav = td / f"{i}.mp3", td / f"{i}.wav"
         marks = await synth(s.get("tts") or plain(s["ru"]), voice, rate, mp3)
         ffmpeg("-i", mp3, "-af", f"apad=pad_dur={PAUSE}", "-ar", 24000, "-ac", 1, wav)
         d = duration(wav)
         sents.append({**s, "start": round(t, 3), "end": round(t + d, 3), "words": align(s["ru"], marks, t)})
         t += d; parts.append(f"file '{i}.wav'")
+    report("merge", len(sentences), len(sentences))
     (td / "list.txt").write_text("\n".join(parts))
     ffmpeg("-f", "concat", "-safe", 0, "-i", td / "list.txt", "-b:a", "64k", out)
     return sents
@@ -140,7 +143,7 @@ async def retime():
         (d / "subtitles.srt").write_text(srt(meta["sentences"]), "utf-8")
         print(f"已更新：{e['id']} {e['title']}")
 
-async def build(story, voice, rate):
+async def build(story, voice, rate, progress=None):
     """逐句合成再串接，時間軸由實際音檔長度算出。"""
     validate(story)
     key = digest(story["sentences"])
@@ -152,7 +155,7 @@ async def build(story, voice, rate):
     LIB.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=LIB) as td:
         td = Path(td); out = td / "out"; out.mkdir()
-        sents = await render(story["sentences"], voice, rate, td, out / "audio.mp3")
+        sents = await render(story["sentences"], voice, rate, td, out / "audio.mp3", progress)
         meta = {**story, "id": sid, "sha256": key, "voice": voice, "rate": rate,
                 "created": date, "sentences": sents}
         write_json(out / "meta.json", meta)

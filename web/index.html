@@ -89,6 +89,12 @@
 
 <div class="page view" id="view-usage" hidden>
   <p id="usageMsg" class="msg" aria-live="polite"></p>
+  <section class="card" aria-labelledby="hProg">
+    <h2 id="hProg">產生進度</h2>
+    <ol id="steps" class="steps"><li>寫文章</li><li>合成語音</li><li>整理音檔</li></ol>
+    <div id="progBar" class="meter prog" role="progressbar" aria-labelledby="hProg" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+    <p id="progText" class="sub" aria-live="polite">目前沒有正在產生的文章。</p>
+  </section>
   <div class="tiles">
     <section class="card tile"><h2>今日額度</h2><output id="uQuota" class="big"></output><div class="meter"><i id="uMeter"></i></div><p class="sub">短故事算 1，長文算 3</p></section>
     <section class="card tile"><h2>今天跟讀</h2><output id="uToday" class="big"></output><p class="sub">記在這台裝置上</p></section>
