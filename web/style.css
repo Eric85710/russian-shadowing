@@ -126,6 +126,17 @@ dialog label:has([role=switch]){display:flex;justify-content:space-between;align
 .msg{color:var(--error);min-height:1.5em;margin:8px 0 0}
 pre{white-space:pre-wrap;background:var(--surface);padding:10px;border-radius:8px;font-size:.8rem}
 
+/* 迷你播放器：主控制列看不到時從右下角浮上來。手機版控制列固定在底部，不需要 */
+.mini{position:fixed;z-index:4;right:24px;bottom:24px;display:flex;align-items:center;gap:6px;padding:8px;border-radius:40px;
+  background:var(--card-high);box-shadow:0 4px 16px rgba(0,0,0,.3);opacity:0;translate:0 32px;visibility:hidden;
+  transition:opacity .2s var(--ease-exit),translate .2s var(--ease-exit),visibility 0s .2s}
+.mini.show{opacity:1;translate:0 0;visibility:visible;transition:opacity .45s var(--ease-enter),translate .45s var(--ease-enter),visibility 0s}
+.mini button{width:44px;min-height:44px;padding:0;border-radius:22px}
+.mini .primary{width:56px;min-height:56px;border-radius:20px;font-size:1.2rem}
+.mini .primary.playing{border-radius:28px}
+@media (min-width:601px) and (min-height:501px){.layout{padding-bottom:104px}}
+@media (max-width:600px),(max-height:500px) and (orientation:landscape){.mini{display:none}}
+
 /* 下拉選單：支援可自訂 select 的瀏覽器用網站樣式，其他（如 iOS Safari）用系統選單 */
 @supports (appearance:base-select){
   select,::picker(select){appearance:base-select}

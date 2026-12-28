@@ -230,9 +230,14 @@ setInterval(() => {
   if (!handled && audio.currentTime >= s.end - .08) sentenceEnd();
 }, 60);
 audio.onended = () => { if (!handled && S.length) sentenceEnd(); };
-const playState = on => { $('play').classList.toggle('playing', on); motion($('play'), [{ scale: .86 }, { scale: 1 }], { duration: 420, easing: css('--spring') }); };
-audio.onplay = () => { playState(true); $('play').textContent = '❚❚'; $('play').setAttribute('aria-label', '暫停'); };
-audio.onpause = () => { playState(false); $('play').textContent = '▶'; $('play').setAttribute('aria-label', '播放'); };
+const playState = on => {
+  for (const x of [$('play'), $('miniPlay')]) {
+    x.classList.toggle('playing', on); x.textContent = on ? '❚❚' : '▶'; x.setAttribute('aria-label', on ? '暫停' : '播放');
+    motion(x, [{ scale: .86 }, { scale: 1 }], { duration: 420, easing: css('--spring') });
+  }
+};
+audio.onplay = () => playState(true);
+audio.onpause = () => playState(false);
 
 /* ---------- 產生故事 ---------- */
 let status = null, polling = null, watching = false;
@@ -297,6 +302,9 @@ $('remove').onclick = async () => {
 
 /* ---------- 事件 ---------- */
 $('play').onclick = toggle; $('prev').onclick = () => go(cur - 1); $('next').onclick = () => go(cur + 1);
+$('miniPlay').onclick = toggle; $('miniPrev').onclick = () => go(cur - 1); $('miniNext').onclick = () => go(cur + 1);
+// 主控制列捲出畫面時才顯示迷你播放器
+new IntersectionObserver(([e]) => $('mini').classList.toggle('show', !e.isIntersecting)).observe(document.querySelector('.controls'));
 $('replay').onclick = () => go(cur); $('ab').onclick = toggleAB;
 $('nowZh').onclick = e => e.target.classList.remove('veiled');
 for (const btn of $('mode').querySelectorAll('button')) btn.onclick = () => { halt(); prefs.mode = btn.dataset.mode; plays = 1; applyPrefs(); };
