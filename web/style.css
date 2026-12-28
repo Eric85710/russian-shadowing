@@ -123,6 +123,15 @@ input[role=switch]:checked::before{top:2px;left:22px;width:24px;height:24px;back
 #title{font:700 1.45rem var(--ru);margin:0}
 .sub{color:var(--muted);margin:2px 0 14px}
 .actions{display:flex;flex-wrap:wrap;gap:8px}
+/* 大方塊裡的標題列：左邊篇名，右邊下載、分享、刪除 */
+.story-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px 16px;text-align:left}
+.hero .sub{color:inherit;opacity:.8;margin:2px 0 0}
+.hero .shareMsg{margin:8px 0 0;text-align:right}
+.hero .shareMsg:empty{display:none}
+.hero .actions .btn,.hero .actions button{background:color-mix(in srgb,var(--on-primary-box) 11%,transparent);color:inherit;padding:0 14px;font-size:.9rem}
+.hero .actions .danger{background:transparent;color:var(--error)}
+.hero .sources{margin:14px 0 0;text-align:left}
+.hero .sources p,.hero .sources a{color:inherit}
 
 .lines{list-style:none;margin:0;padding:0;counter-reset:n;display:flex;flex-direction:column;gap:6px}
 .lines li{counter-increment:n;display:grid;grid-template-columns:2.2em 1fr;padding:12px 16px;border-radius:16px;background:var(--surface);cursor:pointer}
@@ -388,3 +397,4 @@ dialog[open]::backdrop{opacity:1;transition-duration:.35s}
 }
 @supports (appearance:base-select){@media (prefers-reduced-motion:reduce){::picker(select){transition-duration:.01ms!important}}}
 @media (max-width:600px){#accountBtn{line-height:44px}}
+@media (max-width:600px){.story-head .actions{width:100%;gap:6px}.hero .actions .btn,.hero .actions button{flex:1 1 auto;padding:0 8px;white-space:nowrap}}
