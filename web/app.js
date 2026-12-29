@@ -32,27 +32,51 @@ function slide(box) {
 }
 
 /* 重音母音上色；單字可點去查字典 */
-function russian(node, text, clickable) {
+function russian(node, text, clickable, gloss) {
   node.replaceChildren();
+  let n = 0;
   for (const token of text.split(/(\s+)/)) {
     if (!token) continue;
     if (/^\s/.test(token)) { node.append(token); continue; }
-    const whole = el('span', 'w');   // 一個以空白分隔的單字，念到時整個亮起
+    const whole = el('span', 'w'), g = gloss?.[n++];   // 一個以空白分隔的單字，念到時整個亮起
     for (const part of token.split(/([А-Яа-яЁё\u0301-]+)/)) {
       if (!/[А-Яа-яЁё]/.test(part)) { whole.append(part); continue; }
       const box = clickable ? el('button', 'word') : el('span');
-      if (clickable) { box.type = 'button'; box.onclick = () => window.open('https://ru.wiktionary.org/wiki/' + encodeURIComponent(strip(part).toLowerCase()), '_blank', 'noopener'); }
+      if (clickable) { box.type = 'button'; box.onclick = () => lookUp(box, part, g); }
       for (const piece of (prefs.stress ? part : strip(part)).split(/([^\u0301]\u0301|[ёЁ])/))
         if (piece) box.append(prefs.stress && /\u0301|[ёЁ]/.test(piece) ? el('span', 'st', piece) : piece);
       whole.append(box);
     }
+    if (clickable && g) { const hint = el('span', 'g', g[0]); hint.lang = 'zh-Hant'; hint.setAttribute('aria-hidden', 'true'); whole.append(hint); }
     node.append(whole);
   }
 }
-/* 標出正在念的單字（大字區與全文一起） */
+/* 中文切成小段，念到對應的俄文字時一起亮；沒有逐字資料的句子就整句顯示 */
+function chinese(node, s) {
+  node.replaceChildren(...(s.parts ? s.parts.map(([text]) => el('span', 'z', text)) : [s.zh]));
+}
+/* 點單字：有逐字資料就開小卡，舊故事直接查 Wiktionary */
+const wiki = word => 'https://ru.wiktionary.org/wiki/' + encodeURIComponent(strip(word).toLowerCase());
+function lookUp(box, word, g) {
+  if (!g) { window.open(wiki(word), '_blank', 'noopener'); return; }
+  halt();   // 停下來看，不然念到下一句單字就不見了
+  const [zh, base, form] = g, card = $('wordCard');
+  $('wcWord').textContent = word; $('wcZh').textContent = zh; $('wcForm').textContent = form;
+  $('wcBase').textContent = base ? '原形　' + base : ''; $('wcLink').href = wiki(base || word);
+  card.showPopover();
+  const at = box.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight, gap = 8;
+  card.style.left = Math.max(gap, Math.min(innerWidth - w - gap, at.left + at.width / 2 - w / 2)) + 'px';
+  card.style.top = Math.max(gap, at.bottom + gap + h > innerHeight ? at.top - gap - h : at.bottom + gap) + 'px';
+}
+/* 標出正在念的單字和對應的中文（大字區與全文一起） */
 function say(i) {
-  for (const w of document.querySelectorAll('.w.say')) w.classList.remove('say');
+  for (const w of document.querySelectorAll('.say')) w.classList.remove('say');
   if (i < 0) return;
+  (S[cur].parts || []).forEach(([, at], k) => {
+    if (!at.includes(i)) return;
+    $('nowZh').children[k]?.classList.add('say');
+    $('lines').children[cur]?.querySelector('.zh').children[k]?.classList.add('say');
+  });
   $('nowRu').querySelectorAll('.w')[i]?.classList.add('say');
   $('lines').children[cur]?.querySelectorAll('.ru .w')[i]?.classList.add('say');
 }
@@ -125,14 +149,16 @@ function drawSources(meta) {
 let shown = '';
 function drawNow() {
   const s = S[cur]; if (!s) return;
+  $('wordCard').hidePopover?.();
   if (shown !== story.id + ':' + cur) {
     shown = story.id + ':' + cur;
     motion(document.querySelector('.now'), [{ opacity: 0, translate: '0 24px' }, { opacity: 1, translate: '0 0' }],
       { duration: 420, easing: css('--ease-enter') });
   }
-  russian($('nowRu'), s.ru, true);
+  russian($('nowRu'), s.ru, true, s.gloss);
+  $('nowRu').classList.toggle('glossed', !!s.gloss);
   $('nowRu').classList.toggle('long', s.ru.length > 60);
-  const zh = $('nowZh'); zh.textContent = s.zh; zh.hidden = prefs.zh === 'hide';
+  const zh = $('nowZh'); chinese(zh, s); zh.hidden = prefs.zh === 'hide';
   zh.classList.toggle('veiled', prefs.zh === 'veil'); zh.title = prefs.zh === 'veil' ? '點一下看中文' : '';
   $('nowNote').textContent = prefs.note ? s.note || '' : '';
   [...$('lines').children].forEach((li, i) => { li.classList.toggle('on', i === cur); li.classList.toggle('ab', inAB(i)); });
@@ -143,7 +169,8 @@ const inAB = i => a !== null && i >= a && i <= (b ?? a);
 function drawLines() {
   $('lines').replaceChildren(...S.map((s, i) => {
     const li = el('li'), ru = el('div', 'ru'); ru.lang = 'ru'; russian(ru, s.ru, false);
-    li.tabIndex = 0; li.append(ru, el('div', 'zh', s.zh), el('div', 'note', s.note || ''));
+    const zh = el('div', 'zh'); chinese(zh, s);
+    li.tabIndex = 0; li.append(ru, zh, el('div', 'note', s.note || ''));
     li.onclick = e => pick(i, e.shiftKey);
     li.onkeydown = e => { if (e.key === 'Enter') pick(i, e.shiftKey); };
     return li;
@@ -268,6 +295,7 @@ function drawProgress() {
   if (waiting) bar.removeAttribute('aria-valuenow'); else bar.setAttribute('aria-valuenow', pct);
   const secs = busy && job.started ? `（已經 ${Math.max(0, Math.round(status.now - job.started))} 秒）` : '';
   $('progText').textContent = job.status === 'queued' ? '排隊中，馬上開始。'
+    : busy && job.stage === 'gloss' ? `AI 正在標每個單字的中文${secs}`
     : busy && step === 0 ? `AI 正在寫文章，長文可能要幾分鐘${secs}`
     : busy && step === 1 ? `合成語音第 ${job.done + 1} / ${job.total} 句，${pct}%${secs}`
     : busy ? `正在整理音檔${secs}`
@@ -336,7 +364,8 @@ $('miniPlay').onclick = toggle; $('miniPrev').onclick = () => go(cur - 1); $('mi
 // 主控制列捲出畫面時才顯示迷你播放器
 new IntersectionObserver(([e]) => $('mini').classList.toggle('show', !e.isIntersecting)).observe(document.querySelector('.controls'));
 $('replay').onclick = () => go(cur); $('ab').onclick = toggleAB;
-$('nowZh').onclick = e => e.target.classList.remove('veiled');
+$('nowZh').onclick = e => e.currentTarget.classList.remove('veiled');
+addEventListener('scroll', () => $('wordCard').hidePopover?.(), { passive: true });   // 小卡是固定位置，捲動後會對不到單字
 for (const btn of $('mode').querySelectorAll('button')) btn.onclick = () => { halt(); prefs.mode = btn.dataset.mode; plays = 1; applyPrefs(); };
 for (const k of ['speed', 'pause', 'repeat']) $(k).oninput = e => { prefs[k] = +e.target.value; applyPrefs(); };
 for (const k of ['stress', 'note']) $(k).onchange = e => { prefs[k] = e.target.checked; applyPrefs(); };

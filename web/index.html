@@ -140,7 +140,7 @@
     <p id="schedMsg" class="msg" aria-live="polite"></p>
   </section>
   <section class="card"><h2>鍵盤快捷鍵</h2>
-    <dl class="keys"><dt>空白鍵</dt><dd>播放或暫停</dd><dt>← →</dt><dd>上一句、下一句</dd><dt>R</dt><dd>重播這一句</dd><dt>A</dt><dd>AB 循環</dd><dt>點單字</dt><dd>查 Wiktionary</dd></dl>
+    <dl class="keys"><dt>空白鍵</dt><dd>播放或暫停</dd><dt>← →</dt><dd>上一句、下一句</dd><dt>R</dt><dd>重播這一句</dd><dt>A</dt><dd>AB 循環</dd><dt>點單字</dt><dd>看意思、原形和文法</dd></dl>
   </section>
 </div>
 
@@ -183,6 +183,14 @@
     </div>
     <p id="accMsg" class="msg" aria-live="polite"></p>
   </section>
+</div>
+
+<div id="wordCard" class="word-card" popover role="dialog" aria-labelledby="wcWord">
+  <b id="wcWord" lang="ru"></b>
+  <p id="wcZh" class="wc-zh"></p>
+  <p id="wcBase" lang="ru"></p>
+  <p id="wcForm"></p>
+  <a id="wcLink" target="_blank" rel="noopener noreferrer" autofocus>查 Wiktionary</a>
 </div>
 
 <dialog id="gen" aria-labelledby="genTitle">

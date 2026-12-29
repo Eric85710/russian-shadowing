@@ -9,8 +9,8 @@ word-by-word highlighting. Source-available for noncommercial use.*
 
 ## 功能
 - A0–A2 分級短故事，B1–C1 長文；時事分析與技術文章會上網搜尋並附來源
-- 逐句合成語音，念到哪個單字就亮哪個字
-- 跟讀停頓、單句循環、AB 循環、語速調整、重音標示、點單字查 Wiktionary
+- 逐句合成語音，念到哪個單字就亮哪個字，對應的中文詞一起亮，單字下方顯示它在這句的意思
+- 跟讀停頓、單句循環、AB 循環、語速調整、重音標示、點單字看意思、原形和文法（可再查 Wiktionary）
 - 往下捲動時出現迷你播放器（電腦版）
 - 單篇分享連結，用量頁列出分享中的文章
 - 產生進度條：寫文章、合成語音（第幾句／共幾句）、整理音檔
@@ -79,6 +79,15 @@ word-by-word highlighting. Source-available for noncommercial use.*
 手動產一篇：`docker compose run --rm gen generate --level A1 --topic food`
 匯入自己寫的故事：`docker compose run --rm gen import inbox/001-moy-kot.json`
 
+### 幫舊故事補逐字中文
+新產生的故事會自動標好。之前的故事和自己匯入的故事用這個指令補，不會重新合成語音：
+
+    docker compose run --rm gen gloss              # 全部補
+    docker compose run --rm gen gloss --limit 2    # 先補兩篇
+
+短故事每篇呼叫一次 AI，長文每 12 句一次；不算進每日產文額度，但會用到 AI 本身的用量。
+已經標好的會略過，中斷後重跑會接著做。沒標成的句子照舊只顯示整句中文。
+
 ## 安全
 - 預設要登入才能產文。`OPEN_ACCESS=1` 會讓未登入的訪客也能產文、刪除、改排程，不建議公開網站使用。
 - 主題文字會送進 AI。`codex` 和 `antigravity` 是有工具能力的代理程式，可能被惡意主題誘導去讀容器裡的檔案
@@ -90,7 +99,7 @@ word-by-word highlighting. Source-available for noncommercial use.*
 
 ## 注意事項
 - 語音用 [edge-tts](https://github.com/rany2/edge-tts)，它呼叫的是 Microsoft Edge 的朗讀服務，非正式 API，隨時可能失效。
-- AI 寫的俄文、重音、翻譯和事實都可能有錯；時事文章請以原始來源為準。
+- AI 寫的俄文、重音、翻譯、逐字對應、文法說明和事實都可能有錯；時事文章請以原始來源為準。
 - 用訂閱帳號的 CLI 時，請自行遵守該服務的使用條款。
 
 ## 開發

@@ -40,6 +40,11 @@ def generate(req, state):
             except ValueError:
                 if attempt == 2:
                     raise
+        report("gloss")
+        pipeline.last_usage.clear()
+        pipeline.try_annotate(story["sentences"])
+        for k, v in pipeline.last_usage.items():
+            used[k] = used.get(k, 0) + v
         sid = asyncio.run(pipeline.build(story, VOICES[req["voice"]], "-10%", report))
         if not sid:
             raise ValueError("這篇和舊故事重複，請再試一次")

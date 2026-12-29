@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import common, pipeline, worker
+import common, pipeline, providers, worker
 
 
 def story(word):
@@ -25,7 +25,8 @@ class Worker(unittest.TestCase):
         for target, name, value in ((pipeline, "LIB", self.lib), (worker, "LIB", self.lib), (worker, "DATA", data),
                                     (worker, "STATE", data / "state.json"), (worker, "REQUESTS", self.requests),
                                     (common, "REQUESTS", self.requests), (worker, "MAX_PER_DAY", 10),
-                                    (worker, "ALIVE", Path(tmp.name) / "alive"), (pipeline, "render", silent)):
+                                    (worker, "ALIVE", Path(tmp.name) / "alive"), (pipeline, "render", silent),
+                                    (providers, "ask", mock.Mock(side_effect=SystemExit("測試不連 AI")))):
             patch = mock.patch.object(target, name, value)
             patch.start()
             self.addCleanup(patch.stop)
