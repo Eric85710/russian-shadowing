@@ -53,14 +53,20 @@ function russian(node, text, clickable, gloss) {
 }
 /* 中文切成小段，念到對應的俄文字時一起亮；沒有逐字資料的句子就整句顯示 */
 function chinese(node, s) {
-  node.replaceChildren(...(s.parts ? s.parts.map(([text]) => el('span', 'z', text)) : [s.zh]));
+  node.replaceChildren(...(s.parts ? [] : [s.zh]));
+  for (const [text, at] of s.parts || []) {
+    const z = el('span', at.length ? 'z on' : 'z', text), last = node.lastChild;
+    // 會放大的小段是獨立方塊，標點要黏著前一段，才不會被換到下一行開頭
+    if (last && /^[^\p{L}\p{N}「『（《〈“]+$/u.test(text)) { const keep = el('span', 'keep'); last.replaceWith(keep); keep.append(last, z); }
+    else node.append(z);
+  }
 }
-/* 點單字：有逐字資料就開小卡，舊故事直接查 Wiktionary */
+/* 點大字區的單字：念一次，並開小卡 */
 const wiki = word => 'https://ru.wiktionary.org/wiki/' + encodeURIComponent(strip(word).toLowerCase());
 function lookUp(box, word, g) {
-  if (!g) { window.open(wiki(word), '_blank', 'noopener'); return; }
   halt();   // 停下來看，不然念到下一句單字就不見了
-  const [zh, base, form] = g, card = $('wordCard');
+  playWord(cur, [...$('nowRu').children].indexOf(box.parentNode));
+  const [zh, base, form] = g || ['', '', ''], card = $('wordCard');   // 沒有逐字資料時只有單字和連結
   $('wcWord').textContent = word; $('wcZh').textContent = zh; $('wcForm').textContent = form;
   $('wcBase').textContent = base ? '原形　' + base : ''; $('wcLink').href = wiki(base || word);
   card.showPopover();
@@ -74,8 +80,8 @@ function say(i) {
   if (i < 0) return;
   (S[cur].parts || []).forEach(([, at], k) => {
     if (!at.includes(i)) return;
-    $('nowZh').children[k]?.classList.add('say');
-    $('lines').children[cur]?.querySelector('.zh').children[k]?.classList.add('say');
+    $('nowZh').querySelectorAll('.z')[k]?.classList.add('say');
+    $('lines').children[cur]?.querySelectorAll('.z')[k]?.classList.add('say');
   });
   $('nowRu').querySelectorAll('.w')[i]?.classList.add('say');
   $('lines').children[cur]?.querySelectorAll('.ru .w')[i]?.classList.add('say');
@@ -171,7 +177,10 @@ function drawLines() {
     const li = el('li'), ru = el('div', 'ru'); ru.lang = 'ru'; russian(ru, s.ru, false);
     const zh = el('div', 'zh'); chinese(zh, s);
     li.tabIndex = 0; li.append(ru, zh, el('div', 'note', s.note || ''));
-    li.onclick = e => pick(i, e.shiftKey);
+    li.onclick = e => {   // 點單字只念那個字，點其他地方念整句；選 AB 範圍時一律選句子
+      const w = e.shiftKey || abPick ? null : e.target.closest('.w');
+      if (!w || !playWord(i, [...ru.children].indexOf(w))) pick(i, e.shiftKey);
+    };
     li.onkeydown = e => { if (e.key === 'Enter') pick(i, e.shiftKey); };
     return li;
   }));
@@ -207,8 +216,26 @@ function countToday(add) {
 }
 
 /* ---------- 播放 ---------- */
-let countdown = null;
-function endTurn() { clearTimeout(waiting); waiting = null; countdown?.cancel(); countdown = null; $('turn').classList.remove('on'); }
+let countdown = null, wordTimer = null;
+/* 只念第 i 句的第 n 個字，念完停住。沒有這個字的時間就回傳 false */
+function playWord(i, n) {
+  const words = S[i].words || [], w = words[n];
+  if (!w) return false;
+  halt();
+  if (a !== null && !inAB(i)) a = b = null;
+  if (i !== cur) { cur = i; drawNow(); }
+  plays = 1; handled = false;   // 之後按播放會從這裡接著念
+  say(n);
+  for (const x of [$('nowRu'), $('lines').children[i]])
+    motion(x.querySelectorAll('.w')[n], [{ scale: 1 }, { scale: css('--pop') }], { duration: 350, easing: css('--spring') });
+  const next = words.slice(n + 1).find(Boolean), end = Math.min(w[1] + .08, next ? next[0] : Infinity);
+  audio.currentTime = w[0];
+  // 單字很短，要比平常查得更密才不會念到下一個字
+  wordTimer = setInterval(() => { if (audio.currentTime >= end) { endTurn(); audio.pause(); } }, 15);
+  start();
+  return true;
+}
+function endTurn() { clearInterval(wordTimer); wordTimer = null; clearTimeout(waiting); waiting = null; countdown?.cancel(); countdown = null; $('turn').classList.remove('on'); }
 function halt() { endTurn(); audio.pause(); $('hint').textContent = ''; }
 function start() { audio.playbackRate = prefs.speed; audio.play().catch(() => { $('hint').textContent = '按播放鍵開始'; }); }
 function go(i, keep) {
@@ -259,13 +286,13 @@ function sentenceEnd() {
   advance();
 }
 setInterval(() => {
-  if (!S.length || audio.paused) return;
+  if (!S.length || audio.paused || wordTimer) return;
   follow();
   const s = S[cur], fill = $('timeline').children[cur]?.firstChild;
   if (fill) fill.style.width = Math.min(100, (audio.currentTime - s.start) / (s.end - s.start) * 100) + '%';
   if (!handled && audio.currentTime >= s.end - .08) sentenceEnd();
 }, 60);
-audio.onended = () => { if (!handled && S.length) sentenceEnd(); };
+audio.onended = () => { if (!handled && !wordTimer && S.length) sentenceEnd(); };
 const playState = on => {
   for (const x of [$('play'), $('miniPlay')]) {
     x.classList.toggle('playing', on); x.textContent = on ? '❚❚' : '▶'; x.setAttribute('aria-label', on ? '暫停' : '播放');

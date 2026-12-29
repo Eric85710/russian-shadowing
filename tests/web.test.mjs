@@ -59,7 +59,7 @@ function open(server, storage, hash = '') {
     matchMedia: () => ({ matches: true }), getComputedStyle: () => ({ getPropertyValue: () => '' }),
     IntersectionObserver: class { observe() {} }, ResizeObserver: class { observe() {} },
     requestAnimationFrame() {}, addEventListener() {}, scrollTo() {}, confirm: () => true,
-    setInterval() {}, clearTimeout() {}, setTimeout: f => timers.push(f),
+    setInterval() {}, clearInterval() {}, clearTimeout() {}, setTimeout: f => timers.push(f),
   });
   vm.runInContext(code, context);
   page.run = js => vm.runInContext(js, context);
@@ -130,6 +130,19 @@ test('伺服器收到但回應遺失，重送不會重複計算', async () => {
   assert.equal(server.posts, 3);
   assert.equal(total(server.history), 3);
   assert.deepEqual(outbox(storage), []);
+});
+
+test('點單字只念那個字，不算練完一句', async () => {
+  const server = makeServer({ id: 1, name: 'kid', role: 'member' }), page = await visit(server, member());
+  page.run(`S = [{ ru: 'Мой — дом', zh: 'x', start: 0, end: 2, words: [[0, .5], null, [.55, 1]] }, { ru: 'кот', zh: 'x', start: 2, end: 3 }];
+    ticks = []; setInterval = f => ticks.push(f); audio.pause = () => { stopped = true; }; audio.play = async () => { stopped = false; };`);
+  assert.equal(page.run('playWord(0, 1)'), false);   // 破折號
+  assert.equal(page.run('playWord(1, 0)'), false);   // 沒有逐字時間
+  assert.equal(page.run('playWord(0, 0) && audio.currentTime'), 0);
+  assert.equal(page.run('audio.currentTime = .54; ticks[0](); stopped'), false);
+  assert.equal(page.run('audio.currentTime = .55; ticks[0](); stopped'), true);   // 下一個字開始前停住
+  assert.equal(page.run('wordTimer'), null);
+  assert.equal(page.run('store.get("today")?.n ?? 0'), 0);
 });
 
 test('訪客的紀錄不會送到伺服器', async () => {

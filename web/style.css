@@ -9,6 +9,7 @@
   /* 動效曲線（Material 3）：進場減速、離場加速、按壓回彈 */
   --ease:cubic-bezier(.2,0,0,1); --ease-enter:cubic-bezier(.05,.7,.1,1); --ease-exit:cubic-bezier(.3,0,.8,.15);
   --spring:cubic-bezier(.34,1.4,.64,1);
+  --pop:1.1;   /* 念到的字放大多少 */
 }
 @supports (animation-timing-function:linear(0,1)){:root{
   --spring:linear(0,.025 2.8%,.101 6.1%,.539 18.9%,.721 25.3%,.849 31.5%,.937 38.1%,.991 45.7%,1.015 55%,1.017 63.9%,1.001)}}
@@ -89,11 +90,14 @@ input[role=switch]:checked::before{top:2px;left:22px;width:24px;height:24px;back
 
 .hero{background:var(--primary-box);color:var(--on-primary-box);text-align:center;border-radius:28px;padding:28px clamp(16px,4vw,44px) 22px}
 .now{min-height:190px;display:flex;flex-direction:column;justify-content:center;gap:8px}
-.now .ru{font:400 clamp(2rem,4.8vw,3.2rem)/1.35 var(--ru)}
+.now .ru{font:400 clamp(2rem,4.8vw,3.2rem)/1.35 var(--ru);word-spacing:.12em}
 .word{display:inline;min-height:0;padding:0 2px;border-radius:8px;background:none;color:inherit;font:inherit;white-space:normal}
 .word:hover:not(:disabled){background:color-mix(in srgb,var(--on-primary-box) 10%,transparent);box-shadow:none;filter:none}
 .st{color:var(--stress)}
-.w{border-radius:8px;transition:background-color .12s var(--ease),box-shadow .12s var(--ease)}
+.w,.z.on{display:inline-block;transition:background-color .12s var(--ease),box-shadow .12s var(--ease),scale .35s var(--spring)}
+.w{border-radius:8px;max-width:100%;line-height:1.3}   /* 行距由整行撐開，底色只貼著字 */
+.w.say,.z.say{scale:var(--pop);position:relative;z-index:1}
+.keep{white-space:nowrap}
 .w.say{background:color-mix(in srgb,var(--primary) 32%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--primary) 32%,transparent)}
 .now .ru.long{font-size:clamp(1.35rem,3vw,2rem);line-height:1.5}
 /* 念到的單字下方顯示中文；行距加大，字義才不會壓到下一行 */
@@ -103,7 +107,7 @@ input[role=switch]:checked::before{top:2px;left:22px;width:24px;height:24px;back
 .g{display:none;position:absolute;top:100%;left:50%;translate:-50% 3px;font:600 .95rem/1.3 var(--ui);white-space:nowrap;pointer-events:none}
 .w.say .g{display:block}
 .no-zh .g,.veil-zh .g{display:none!important}
-.z{border-radius:5px;transition:background-color .12s var(--ease),box-shadow .12s var(--ease)}
+.z{border-radius:5px;line-height:1.35}
 .z.say{background:color-mix(in srgb,var(--primary) 32%,transparent);box-shadow:0 0 0 2px color-mix(in srgb,var(--primary) 32%,transparent)}
 .word-card{position:fixed;inset:auto;margin:0;width:max-content;max-width:min(320px,calc(100vw - 16px));padding:14px 18px;border:1px solid var(--outline-soft);
   border-radius:16px;background:var(--card-high);color:var(--on-surface);box-shadow:0 6px 20px rgba(0,0,0,.3);overflow-wrap:anywhere}
@@ -149,12 +153,14 @@ input[role=switch]:checked::before{top:2px;left:22px;width:24px;height:24px;back
 .hero .sources{margin:14px 0 0;text-align:left}
 .hero .sources p,.hero .sources a{color:inherit}
 
-.lines{list-style:none;margin:0;padding:0;counter-reset:n;display:flex;flex-direction:column;gap:6px}
-.lines li{counter-increment:n;display:grid;grid-template-columns:2.2em 1fr;padding:12px 16px;border-radius:16px;background:var(--surface);cursor:pointer}
-.lines li::before{content:counter(n);color:var(--muted);padding-top:6px}
+.lines{list-style:none;margin:0;padding:0;counter-reset:n;display:flex;flex-direction:column;gap:14px}
+.lines li{counter-increment:n;display:grid;grid-template-columns:2.4em 1fr;row-gap:12px;padding:26px 24px;border-radius:20px;background:var(--surface);cursor:pointer}
+.lines li::before{content:counter(n);color:var(--muted);padding-top:10px}
 .lines li.on{background:var(--secondary-box);color:var(--on-secondary-box)}
 .lines li.ab{box-shadow:inset 4px 0 var(--stress)}
-.lines .ru{font:1.45rem/1.5 var(--ru)}
+.lines .ru{font:1.65rem/1.7 var(--ru);word-spacing:.25em}
+.lines .zh{font-size:1.05rem;line-height:1.7}
+.lines .w:hover:not(.say){background:color-mix(in srgb,currentColor 12%,transparent)}
 .lines .zh,.lines .note{grid-column:2;opacity:.8}
 .lines .note{font-size:.85rem}
 .no-zh .lines .zh,.no-note .note,.veil-zh .lines .zh{display:none}
@@ -390,8 +396,9 @@ dialog[open]::backdrop{opacity:1;transition-duration:.35s}
   .big{font-size:1.5rem;margin:0}
   .field{min-height:44px;margin-top:4px}
   #speed{height:32px}
-  .lines li{padding:10px 12px;grid-template-columns:1.6em 1fr}
-  .lines .ru{font-size:1.3rem}
+  .lines{gap:10px}
+  .lines li{padding:18px 14px;row-gap:8px;grid-template-columns:1.6em minmax(0,1fr)}
+  .lines .ru{font-size:1.45rem}
   .actions>*{flex:1}
 
   /* 視窗改成底部抽屜 */
