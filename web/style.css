@@ -101,10 +101,10 @@ input[role=switch]:checked::before{top:2px;left:22px;width:24px;height:24px;back
 .w.say{background:color-mix(in srgb,var(--primary) 32%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--primary) 32%,transparent)}
 .now .ru.long{font-size:clamp(1.35rem,3vw,2rem);line-height:1.5}
 /* 念到的單字下方顯示中文；行距加大，字義才不會壓到下一行 */
-.now .ru.glossed{line-height:1.75;padding-bottom:10px}
+.now .ru.glossed{line-height:1.75;padding-bottom:20px}
 .now .ru.long.glossed{line-height:2.1}
 .now .w{position:relative}
-.g{display:none;position:absolute;top:100%;left:50%;translate:-50% 3px;font:600 .95rem/1.3 var(--ui);white-space:nowrap;pointer-events:none}
+.g{display:none;position:absolute;top:100%;left:50%;translate:-50% 3px;font:600 1.05rem/1.3 var(--ui);white-space:nowrap;pointer-events:none}
 .w.say .g{display:block}
 .no-zh .g,.veil-zh .g{display:none!important}
 .z{border-radius:5px;line-height:1.35}
@@ -119,7 +119,7 @@ input[role=switch]:checked::before{top:2px;left:22px;width:24px;height:24px;back
 .sources{font-size:.85rem;margin:0 0 14px;overflow-wrap:anywhere}
 .sources p{color:var(--muted);margin:0 0 4px}
 .sources a{display:block;color:var(--primary);padding:3px 0}
-.now .zh{font-size:1.15rem}
+.now .zh{font-size:1.35rem}
 .now .zh.veiled{filter:blur(7px);cursor:pointer;user-select:none}
 .now .note{font-size:.9rem;opacity:.8}
 .hint{min-height:1.6em;font-weight:600;margin:6px 0}
@@ -159,7 +159,7 @@ input[role=switch]:checked::before{top:2px;left:22px;width:24px;height:24px;back
 .lines li.on{background:var(--secondary-box);color:var(--on-secondary-box)}
 .lines li.ab{box-shadow:inset 4px 0 var(--stress)}
 .lines .ru{font:1.65rem/1.7 var(--ru);word-spacing:.25em}
-.lines .zh{font-size:1.05rem;line-height:1.7}
+.lines .zh{font-size:1.2rem;line-height:1.7}
 .lines .w:hover:not(.say){background:color-mix(in srgb,currentColor 12%,transparent)}
 .lines .zh,.lines .note{grid-column:2;opacity:.8}
 .lines .note{font-size:.85rem}
@@ -379,7 +379,7 @@ dialog[open]::backdrop{opacity:1;transition-duration:.35s}
   .hero{padding:16px 12px 14px;border-radius:22px}
   .now{min-height:128px;gap:4px}
   .now .ru{font-size:clamp(1.7rem,8.4vw,2.4rem);overflow-wrap:anywhere}
-  .now .zh{font-size:1.05rem}
+  .now .zh{font-size:1.2rem}
   .now .ru.long{font-size:1.35rem}
   .hint{margin:2px 0}
   .timeline button{min-height:0;height:14px}
