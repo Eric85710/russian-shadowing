@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>俄文跟讀</title>
+<title>跟讀</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top">
-  <h1 lang="ru">俄文跟讀</h1>
+  <h1><select id="lang" aria-label="學習的語言"><option value="ru">俄文跟讀</option><option value="en">英文跟讀</option></select></h1>
   <nav class="nav" aria-label="主要功能">
     <i class="ink" aria-hidden="true"></i><a href="#story">故事</a><a href="#usage">用量</a><a href="#settings">設定</a>
   </nav>
@@ -29,7 +29,7 @@
     <div id="player" class="board" hidden>
       <section class="card hero wide" aria-label="目前句子">
         <header class="story-head">
-          <div class="story-name"><h2 id="title" lang="ru"></h2><p id="titleZh" class="sub"></p></div>
+          <div class="story-name"><h2 id="title"></h2><p id="titleZh" class="sub"></p></div>
           <div class="actions">
             <a id="dlMp3" class="btn" download>下載 MP3</a>
             <a id="dlSrt" class="btn" download>下載字幕</a>
@@ -39,7 +39,7 @@
         </header>
         <p id="shareMsg" class="sub shareMsg" aria-live="polite"></p>
         <div class="now">
-          <div id="nowRu" class="ru" lang="ru"></div>
+          <div id="nowRu" class="ru"></div>
           <div id="nowZh" class="zh"></div>
           <div id="nowNote" class="note"></div>
         </div>
@@ -113,7 +113,7 @@
 
 <div class="page view" id="view-settings" hidden>
   <section class="card"><h2>顯示</h2>
-    <label class="field">重音標示 <input type="checkbox" role="switch" id="stress"></label>
+    <label class="field" id="stressBox">重音標示 <input type="checkbox" role="switch" id="stress"></label>
     <label class="field">註記 <input type="checkbox" role="switch" id="note"></label>
     <label class="field">中文 <select id="zh"><option value="show">顯示</option><option value="veil">先遮住</option><option value="hide">隱藏</option></select></label>
   </section>
@@ -134,6 +134,7 @@
     <form id="sched">
       <label class="field">開啟 <input type="checkbox" role="switch" id="sOn"></label>
       <label class="field">時間（台北） <input type="time" id="sTime" required></label>
+      <label class="field">語言 <select id="sLang"><option value="ru">俄文</option><option value="en">英文</option></select></label>
       <label class="field">等級 <select id="sLevel"><option>A0</option><option>A1</option><option>A2</option></select></label>
       <div class="row"><button class="primary">儲存排程</button></div>
     </form>
@@ -186,9 +187,9 @@
 </div>
 
 <div id="wordCard" class="word-card" popover role="dialog" aria-labelledby="wcWord">
-  <b id="wcWord" lang="ru"></b>
+  <b id="wcWord"></b>
   <p id="wcZh" class="wc-zh"></p>
-  <p id="wcBase" lang="ru"></p>
+  <p id="wcBase"></p>
   <p id="wcForm"></p>
   <a id="wcLink" target="_blank" rel="noopener noreferrer" autofocus>查 Wiktionary</a>
 </div>

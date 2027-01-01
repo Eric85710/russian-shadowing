@@ -9,7 +9,9 @@ REQUESTS = DATA / "requests"
 STORY_ID = re.compile(r"^\d{4}-\d{2}-\d{2}-[0-9a-f]{8}$")
 LEVELS = ("A0", "A1", "A2", "B1", "B2", "C1")
 GENRES = ("story", "news", "tech")   # 分級故事、時事分析、技術文章
-VOICES = {"female": "ru-RU-SvetlanaNeural", "male": "en-US-BrianMultilingualNeural"}  # ru-RU-DmitryNeural 常常不回傳音訊
+LANGS = ("ru", "en")   # 學習的語言；沒有 lang 的舊故事、舊設定都是俄文
+VOICES = {"ru": {"female": "ru-RU-SvetlanaNeural", "male": "en-US-BrianMultilingualNeural"},  # ru-RU-DmitryNeural 常常不回傳音訊
+          "en": {"female": "en-US-AvaNeural", "male": "en-US-AndrewNeural"}}
 MAX_PER_DAY = int(os.environ.get("MAX_PER_DAY", "10"))
 CLOCK = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 

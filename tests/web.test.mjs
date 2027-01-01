@@ -6,7 +6,8 @@ import vm from 'node:vm';
 
 const code = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
 const A = '2026-01-02-aaaaaaaa', B = '2026-01-01-bbbbbbbb';
-const LIST = [A, B].map(id => ({ id, title: id, title_zh: '', level: 'A0' }));
+const E = '2026-01-03-cccccccc';   // 英文故事；另外兩篇是沒有 lang 的舊故事，都是俄文
+const LIST = [{ id: E, title: E, title_zh: '', level: 'A0', lang: 'en' }, ...[A, B].map(id => ({ id, title: id, title_zh: '', level: 'A0' }))];
 
 /* 什麼都接受的假元素：設定過的屬性會記住，其他都是空的 */
 function node() {
@@ -34,7 +35,7 @@ function open(server, storage, hash = '') {
   async function fetch(url, opts) {
     if (!server.online) throw new TypeError('offline');
     if (url === 'library/index.json') return reply(LIST);
-    if (url.startsWith('library/')) return reply({ id: url.split('/')[1], title: url.split('/')[1], sentences: [{ ru: 'дом', zh: 'x', start: 0, end: 1 }] });
+    if (url.startsWith('library/')) return reply({ id: url.split('/')[1], title: url.split('/')[1], lang: url.includes(E) ? 'en' : undefined, sentences: [{ ru: 'дом', zh: 'x', start: 0, end: 1 }] });
     if (url === 'api/me') return reply({ user: server.user, accounts: true });
     if (url === 'api/state') return reply({ prefs: { prefs: {} }, history: server.history, done: server.done });
     if (url === 'api/progress') {
@@ -150,4 +151,20 @@ test('訪客的紀錄不會送到伺服器', async () => {
   page.run(`countToday(1); pushListen('${A}')`);
   await page.run('flushProgress()');
   assert.equal(server.posts, 0);
+});
+
+test('切換語言只列那個語言的故事，並記住各自上次聽的', async () => {
+  const storage = new Map(), page = await visit(makeServer(null), storage);
+  assert.equal(page.els.title.textContent, A);   // 預設俄文，不會打開最新的英文故事
+  page.run(`load('${B}')`); await settle();
+  page.run("$('lang').onchange({ target: { value: 'en' } })"); await settle();
+  assert.equal(page.els.title.textContent, E);
+  page.run("$('lang').onchange({ target: { value: 'ru' } })"); await settle();
+  assert.equal(page.els.title.textContent, B);
+});
+
+test('英文故事的分享連結會切換到英文', async () => {
+  const page = await visit(makeServer(null), new Map(), '#s=' + E);
+  assert.equal(page.els.title.textContent, E);
+  assert.equal(page.run('lang'), 'en');
 });

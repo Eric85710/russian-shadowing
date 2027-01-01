@@ -10,6 +10,15 @@ const store = {
 };
 const prefs = Object.assign({ mode: 'shadow', repeat: 3, pause: 1.4, speed: 1, stress: true, zh: 'show', note: true }, store.get('prefs', {}));
 const done = store.get('done', {});
+/* 學習的語言：標題選單切換，故事庫、產生故事都跟著換。沒有 lang 的舊故事是俄文 */
+const LANGS = {
+  ru: { name: '俄文', word: /([А-Яа-яЁё\u0301-]+)/, letter: /[А-Яа-яЁё]/, voices: { female: '女聲 Svetlana', male: '男聲 Brian（多語）' },
+    dict: ['查 Wiktionary', w => 'https://ru.wiktionary.org/wiki/' + encodeURIComponent(strip(w).toLowerCase())] },
+  en: { name: '英文', word: /([\p{L}\p{N}\p{M}'’-]+)/u, letter: /[\p{L}\p{N}]/u, voices: { female: '女聲 Ava', male: '男聲 Andrew' },
+    dict: ['查劍橋詞典', w => 'https://dictionary.cambridge.org/search/direct/?datasetsearch=english-chinese-traditional&q=' + encodeURIComponent(w.replace(/’/g, "'"))] },
+};
+const langOf = x => LANGS[x?.lang] ? x.lang : 'ru';
+let lang = langOf({ lang: store.get('lang') });
 let linked = null, list = [], story = null, S = [], cur = 0, plays = 1, waiting = null, handled = false;
 let abPick = false, a = null, b = null, loadSeq = 0, audioUrl = null;
 
@@ -31,27 +40,28 @@ function slide(box) {
   if (!ink.classList.contains('ready')) requestAnimationFrame(() => requestAnimationFrame(() => ink.classList.add('ready')));
 }
 
-/* 重音母音上色；單字可點去查字典 */
-function russian(node, text, clickable, gloss) {
-  node.replaceChildren();
+/* 原文切成單字，可點去查字典；俄文的重音母音另外上色 */
+function original(node, text, clickable, gloss) {
+  const own = langOf(story), { word, letter } = LANGS[own], marks = own === 'ru';
+  node.replaceChildren(); node.lang = own;
   let n = 0;
   for (const token of text.split(/(\s+)/)) {
     if (!token) continue;
     if (/^\s/.test(token)) { node.append(token); continue; }
     const whole = el('span', 'w'), g = gloss?.[n++];   // 一個以空白分隔的單字，念到時整個亮起
-    for (const part of token.split(/([А-Яа-яЁё\u0301-]+)/)) {
-      if (!/[А-Яа-яЁё]/.test(part)) { whole.append(part); continue; }
+    for (const part of token.split(word)) {
+      if (!letter.test(part)) { whole.append(part); continue; }
       const box = clickable ? el('button', 'word') : el('span');
       if (clickable) { box.type = 'button'; box.onclick = () => lookUp(box, part, g); }
-      for (const piece of (prefs.stress ? part : strip(part)).split(/([^\u0301]\u0301|[ёЁ])/))
-        if (piece) box.append(prefs.stress && /\u0301|[ёЁ]/.test(piece) ? el('span', 'st', piece) : piece);
+      for (const piece of !marks ? [part] : (prefs.stress ? part : strip(part)).split(/([^\u0301]\u0301|[ёЁ])/))
+        if (piece) box.append(marks && prefs.stress && /\u0301|[ёЁ]/.test(piece) ? el('span', 'st', piece) : piece);
       whole.append(box);
     }
     if (clickable && g) { const hint = el('span', 'g', g[0]); hint.lang = 'zh-Hant'; hint.setAttribute('aria-hidden', 'true'); whole.append(hint); }
     node.append(whole);
   }
 }
-/* 中文切成小段，念到對應的俄文字時一起亮；沒有逐字資料的句子就整句顯示 */
+/* 中文切成小段，念到對應的原文單字時一起亮；沒有逐字資料的句子就整句顯示 */
 function chinese(node, s) {
   node.replaceChildren(...(s.parts ? [] : [s.zh]));
   for (const [text, at] of s.parts || []) {
@@ -62,13 +72,13 @@ function chinese(node, s) {
   }
 }
 /* 點大字區的單字：念一次，並開小卡 */
-const wiki = word => 'https://ru.wiktionary.org/wiki/' + encodeURIComponent(strip(word).toLowerCase());
 function lookUp(box, word, g) {
   halt();   // 停下來看，不然念到下一句單字就不見了
   playWord(cur, [...$('nowRu').children].indexOf(box.parentNode));
-  const [zh, base, form] = g || ['', '', ''], card = $('wordCard');   // 沒有逐字資料時只有單字和連結
-  $('wcWord').textContent = word; $('wcZh').textContent = zh; $('wcForm').textContent = form;
-  $('wcBase').textContent = base ? '原形　' + base : ''; $('wcLink').href = wiki(base || word);
+  const [zh, base, form] = g || ['', '', ''], card = $('wordCard'), own = langOf(story), [label, url] = LANGS[own].dict;   // 沒有逐字資料時只有單字和連結
+  if (own === 'en') word = word.replace(/^['’-]+|['’-]+$/g, '');
+  $('wcWord').lang = $('wcBase').lang = own; $('wcWord').textContent = word; $('wcZh').textContent = zh; $('wcForm').textContent = form;
+  $('wcBase').textContent = base ? '原形　' + base : ''; $('wcLink').href = url(base || word); $('wcLink').textContent = label;
   card.showPopover();
   const at = box.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight, gap = 8;
   card.style.left = Math.max(gap, Math.min(innerWidth - w - gap, at.left + at.width / 2 - w / 2)) + 'px';
@@ -97,11 +107,11 @@ function follow() {
 /* ---------- 故事庫 ---------- */
 function drawLibrary() {
   const q = strip($('search').value.trim().toLowerCase()), lv = $('level').value;
-  const rows = list.filter(e => (!lv || e.level === lv) && strip((e.title + ' ' + e.title_zh).toLowerCase()).includes(q));
+  const rows = list.filter(e => langOf(e) === lang && (!lv || e.level === lv) && strip((e.title + ' ' + e.title_zh).toLowerCase()).includes(q));
   $('stories').replaceChildren(...rows.map(e => {
     const li = el('li'), btn = el('button');
     btn.setAttribute('aria-current', String(story?.id === e.id));
-    const name = el('b', '', e.title); name.lang = 'ru';
+    const name = el('b', '', e.title); name.lang = langOf(e);
     btn.append(name, el('small', '', `${e.title_zh}　${e.level}${done[e.id] ? '　聽完 ' + done[e.id] + ' 次' : ''}`));
     btn.onclick = () => load(e.id);
     li.append(btn); return li;
@@ -113,14 +123,24 @@ async function refresh(select) {
     if (!r.ok) throw new Error(r.status);
     list = await r.json();
   } catch { return showEmpty('讀不到故事庫，請重新整理頁面。'); }
-  drawLibrary();
   const asked = linked; linked = null;
-  const want = [select, asked, story?.id, store.get('last'), list[0]?.id].find(id => list.some(e => e.id === id));
+  const named = list.find(e => e.id === select) || list.find(e => e.id === asked);
+  if (named) setLang(langOf(named));   // 指定的那篇可能是另一個語言
+  drawLibrary();
+  const mine = list.filter(e => langOf(e) === lang);
+  const want = [select, asked, story?.id, store.get('last.' + lang), store.get('last'), mine[0]?.id].find(id => mine.some(e => e.id === id));
   $('shareMsg').textContent = asked && want !== asked ? '分享的那篇文章已經刪除了。' : '';
-  if (!want) return showEmpty('還沒有故事。按右上角「產生故事」建立第一篇。');
+  if (!want) return showEmpty(`還沒有${LANGS[lang].name}故事。按右上角「產生故事」建立第一篇。`);
   if (want !== story?.id) await load(want);
 }
-function showEmpty(text) { halt(); story = null; S = []; $('player').hidden = true; $('empty').hidden = false; $('empty').textContent = text; }
+function setLang(next) {
+  lang = next; store.set('lang', lang);
+  const { name, voices } = LANGS[lang];
+  $('lang').value = lang; document.title = name + '跟讀'; $('genTitle').textContent = `產生${name}故事`;
+  for (const o of $('voice').options) o.textContent = voices[o.value];
+  $('stressBox').hidden = lang !== 'ru';
+}
+function showEmpty(text) { loadSeq++; halt(); story = null; S = []; $('player').hidden = true; $('empty').hidden = false; $('empty').textContent = text; }
 
 async function load(id) {
   const n = ++loadSeq, base = 'library/' + encodeURIComponent(id) + '/';
@@ -135,10 +155,10 @@ async function load(id) {
   if (audioUrl) URL.revokeObjectURL(audioUrl);
   audio.src = audioUrl = URL.createObjectURL(blob);
   story = meta; S = meta.sentences; cur = 0; a = b = null; abPick = false; plays = 1;
-  store.set('last', id);
+  store.set('last.' + langOf(meta), id);
   if (!$('shareMsg').textContent.startsWith('分享的那篇')) $('shareMsg').textContent = '';
   $('empty').hidden = true; $('player').hidden = false;
-  $('title').textContent = meta.title; $('titleZh').textContent = `${meta.title_zh || ''}　${meta.level || ''}`;
+  $('title').lang = langOf(meta); $('title').textContent = meta.title; $('titleZh').textContent = `${meta.title_zh || ''}　${meta.level || ''}`;
   drawSources(meta);
   $('dlMp3').href = base + 'audio.mp3'; $('dlSrt').href = base + 'subtitles.srt';
   drawLines(); drawTimeline(); drawNow(); drawLibrary();
@@ -161,7 +181,7 @@ function drawNow() {
     motion(document.querySelector('.now'), [{ opacity: 0, translate: '0 24px' }, { opacity: 1, translate: '0 0' }],
       { duration: 420, easing: css('--ease-enter') });
   }
-  russian($('nowRu'), s.ru, true, s.gloss);
+  original($('nowRu'), s.ru, true, s.gloss);
   $('nowRu').classList.toggle('glossed', !!s.gloss);
   $('nowRu').classList.toggle('long', s.ru.length > 60);
   const zh = $('nowZh'); chinese(zh, s); zh.hidden = prefs.zh === 'hide';
@@ -174,7 +194,7 @@ function drawNow() {
 const inAB = i => a !== null && i >= a && i <= (b ?? a);
 function drawLines() {
   $('lines').replaceChildren(...S.map((s, i) => {
-    const li = el('li'), ru = el('div', 'ru'); ru.lang = 'ru'; russian(ru, s.ru, false);
+    const li = el('li'), ru = el('div', 'ru'); original(ru, s.ru, false);
     const zh = el('div', 'zh'); chinese(zh, s);
     li.tabIndex = 0; li.append(ru, zh, el('div', 'note', s.note || ''));
     li.onclick = e => {   // 點單字只念那個字，點其他地方念整句；選 AB 範圍時一律選句子
@@ -342,7 +362,7 @@ async function poll(fill) {
   $('left').textContent = `今日額度剩 ${status.left}（長文算 3）`;
   $('makeBtn').disabled = busy || !status.left; $('makeBtn').textContent = busy ? '產生中…' : '產生故事';
   $('openGen').textContent = busy ? '產生中…' : '產生故事';
-  if (fill) { $('sOn').checked = status.schedule.enabled; $('sTime').value = status.schedule.time; $('sLevel').value = status.schedule.level; }
+  if (fill) { $('sOn').checked = status.schedule.enabled; $('sTime').value = status.schedule.time; $('sLevel').value = status.schedule.level; $('sLang').value = langOf(status.schedule); }
   if (busy) { watching = true; if (status.unlocked) $('genMsg').textContent = '正在寫作和合成語音，可以關閉視窗，到「用量」頁看進度。'; polling = setTimeout(poll, 1500); }
   else if (watching) {
     watching = false;
@@ -354,8 +374,8 @@ async function poll(fill) {
   if (!busy && view === 'usage') polling = setTimeout(poll, 5000);
 }
 const submit = (id, fn, msg = 'genMsg') => $(id).addEventListener('submit', async e => { e.preventDefault(); $(msg).textContent = ''; try { await fn(); } catch (err) { $(msg).textContent = err.message; } });
-submit('make', async () => { await api('generate', { genre: $('genre').value, level: $('gLevel').value, topic: $('topic').value, voice: $('voice').value }); watching = true; await poll(); });
-submit('sched', async () => { await api('schedule', { enabled: $('sOn').checked, time: $('sTime').value, level: $('sLevel').value }); $('schedMsg').textContent = $('sOn').checked ? `已儲存，每天 ${$('sTime').value} 產生一篇` : '已儲存，自動產生關閉中'; }, 'schedMsg');
+submit('make', async () => { await api('generate', { lang, genre: $('genre').value, level: $('gLevel').value, topic: $('topic').value, voice: $('voice').value }); watching = true; await poll(); });
+submit('sched', async () => { await api('schedule', { enabled: $('sOn').checked, time: $('sTime').value, level: $('sLevel').value, lang: $('sLang').value }); $('schedMsg').textContent = $('sOn').checked ? `已儲存，每天 ${$('sTime').value} 產生一篇${LANGS[$('sLang').value].name}故事` : '已儲存，自動產生關閉中'; }, 'schedMsg');
 const TOPICS = {
   story: [['食物', 'food'], ['家人', 'family'], ['天氣', 'weather'], ['上班', 'work'], ['旅行', 'travel'], ['購物', 'shopping'], ['動物', 'animals']],
   news: [['NVIDIA', 'NVIDIA latest news and strategy'], ['AI 產業', 'the AI industry'], ['國際政治', 'international politics'], ['台灣', 'Taiwan current affairs'], ['俄羅斯', 'Russia current affairs'], ['經濟', 'the world economy']],
@@ -397,6 +417,7 @@ for (const btn of $('mode').querySelectorAll('button')) btn.onclick = () => { ha
 for (const k of ['speed', 'pause', 'repeat']) $(k).oninput = e => { prefs[k] = +e.target.value; applyPrefs(); };
 for (const k of ['stress', 'note']) $(k).onchange = e => { prefs[k] = e.target.checked; applyPrefs(); };
 $('zh').onchange = e => { prefs.zh = e.target.value; applyPrefs(); };
+$('lang').onchange = e => { setLang(e.target.value); $('shareMsg').textContent = ''; refresh(); };
 $('search').oninput = drawLibrary; $('level').onchange = drawLibrary;
 $('openGen').onclick = () => { $('genMsg').textContent = ''; $('gen').showModal(); poll(true); };
 for (const x of document.querySelectorAll('[data-close]')) x.onclick = () => x.closest('dialog').close();
@@ -604,7 +625,7 @@ async function drawShares() {
   let rows; try { rows = await api('shares'); } catch { return; }
   $('shares').replaceChildren(...(rows.length ? rows.map(r => {
     const li = el('li'), top = el('div'), link = el('a', '', r.title), bar = el('div', 'actions');
-    link.href = `#s=${r.story}`; link.lang = 'ru';
+    link.href = `#s=${r.story}`; link.lang = langOf(r);
     top.append(link, el('span', '', r.level));
     const copy = el('button', '', '複製連結'); copy.type = 'button';
     copy.onclick = async () => { copy.textContent = await copyText(shareUrl(r.story)) ? '已複製' : shareUrl(r.story); };
@@ -624,14 +645,14 @@ async function drawUsage() {
   let u; try { u = await api('usage'); } catch (e) { $('usageMsg').textContent = e.message; return; }
   $('uQuota').textContent = `${u.used} / ${u.limit}`; $('uMeter').style.width = Math.min(100, u.used / u.limit * 100) + '%';
   $('uStories').textContent = Object.values(u.levels).reduce((s, n) => s + n, 0) + ' 篇';
-  $('uLevels').textContent = [`音訊 ${Math.round(u.seconds / 60)} 分鐘`, ...Object.entries(u.levels).sort().map(([k, n]) => `${k} ${n} 篇`)].join('，');
+  $('uLevels').textContent = [...Object.keys(LANGS).map(k => [k, list.filter(e => langOf(e) === k).length]).filter(x => x[1]).map(([k, n]) => `${LANGS[k].name} ${n} 篇`), `音訊 ${Math.round(u.seconds / 60)} 分鐘`, ...Object.entries(u.levels).sort().map(([k, n]) => `${k} ${n} 篇`)].join('，');
   const sum = k => u.log.reduce((s, r) => s + (r[k] || 0), 0);
   $('uCost').textContent = 'US$' + sum('cost_usd').toFixed(2);
   $('uTokens').textContent = `${u.log.length} 次產文，輸入 ${num(sum('input'))}、輸出 ${num(sum('output'))} token，搜尋 ${sum('searches')} 次`;
   $('log').replaceChildren(...(u.log.length ? u.log.slice(0, 30).map(r => {
     const li = el('li'), top = el('div'), name = el('b', '', r.title || r.topic);
     top.append(name, el('span', r.status === 'done' ? '' : 'bad', r.status === 'done' ? '完成' : '失敗'));
-    li.append(top, el('small', '', `${r.time.replace('T', ' ')}　${r.by ? r.by + '　' : ''}${GENRE[r.genre] || r.genre} ${r.level}　${r.seconds} 秒　${num((r.input || 0) + (r.output || 0))} token　US$${(r.cost_usd || 0).toFixed(3)}`));
+    li.append(top, el('small', '', `${r.time.replace('T', ' ')}　${r.by ? r.by + '　' : ''}${LANGS[langOf(r)].name}${GENRE[r.genre] || r.genre} ${r.level}　${r.seconds} 秒　${num((r.input || 0) + (r.output || 0))} token　US$${(r.cost_usd || 0).toFixed(3)}`));
     return li;
   }) : [el('li', '', '還沒有紀錄。從現在起產生的文章會列在這裡。')]));
 }
@@ -639,5 +660,5 @@ addEventListener('hashchange', route);
 const watcher = new ResizeObserver(entries => entries.forEach(e => slide(e.target)));
 for (const box of [document.querySelector('.nav'), $('mode'), $('themeMode'), $('authMode')]) watcher.observe(box);
 
-applyLook();
+applyLook(); setLang(lang);
 applyPrefs(); countToday(0); route(); refresh(); poll(true); account();

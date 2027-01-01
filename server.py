@@ -6,7 +6,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import userdb
-from common import (CLOCK, DATA, GENRES, LEVELS, LIB, MAX_PER_DAY, ROOT, STORY_ID, VOICES,
+from common import (CLOCK, DATA, GENRES, LANGS, LEVELS, LIB, MAX_PER_DAY, ROOT, STORY_ID, VOICES,
                     cost, enqueue, pending, read_json, used_on, write_json)
 
 OPEN_ACCESS = os.environ.get("OPEN_ACCESS") == "1"  # 不用登入，任何訪客都能產文、刪除、改排程
@@ -312,6 +312,7 @@ class Handler(BaseHTTPRequestHandler):
     def shares(self, user):
         stories = {e.get("id"): e for e in read_json(LIB / "index.json", [])}
         self.send(200, [{"story": r["story"], "title": stories[r["story"]].get("title", ""),
+                         "lang": stories[r["story"]].get("lang", "ru"),
                          "level": stories[r["story"]].get("level", ""), "by": r["by"], "created": r["created"],
                          "removable": r["user_id"] == user["id"] or user["role"] == "admin"}
                         for r in userdb.list_shares() if r["story"] in stories])   # 已刪除的故事不列
@@ -330,9 +331,9 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- 故事 ----------
     def generate(self, body):
         level, voice = body.get("level"), body.get("voice", "female")
-        genre = body.get("genre", "story")
-        if level not in LEVELS or voice not in VOICES or genre not in GENRES:
-            return self.error(400, "類型、等級或聲音不正確")
+        genre, lang = body.get("genre", "story"), body.get("lang", "ru")
+        if lang not in LANGS or level not in LEVELS or voice not in VOICES[lang] or genre not in GENRES:
+            return self.error(400, "語言、類型、等級或聲音不正確")
         if genre != "story" and not read_json(DATA / "provider.json", {}).get("search", True):
             return self.error(400, "目前的 AI 不支援上網搜尋，只能產分級故事")
         default = {"story": "daily life", "news": "the most important news this week",
@@ -343,15 +344,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(409, "正在產生上一篇，請稍等")
         if used_today() + cost(genre, level) > MAX_PER_DAY:
             return self.error(429, "今天的額度不夠了（長文算 3 篇），明天再來")
-        enqueue({"type": "generate", "genre": genre, "level": level, "voice": voice, "topic": topic,
+        enqueue({"type": "generate", "lang": lang, "genre": genre, "level": level, "voice": voice, "topic": topic,
                  "by": (self.user() or {}).get("name", "")})
         self.send(202, {})
 
     def schedule(self, body):
         enabled, clock, level = body.get("enabled"), str(body.get("time", "")), body.get("level")
-        if not isinstance(enabled, bool) or not CLOCK.match(clock) or level not in LEVELS:
+        lang = body.get("lang", "ru")
+        if not isinstance(enabled, bool) or not CLOCK.match(clock) or level not in LEVELS or lang not in LANGS:
             return self.error(400, "排程設定不正確")
-        write_json(DATA / "schedule.json", {"enabled": enabled, "time": clock, "level": level})
+        write_json(DATA / "schedule.json", {"enabled": enabled, "time": clock, "level": level, "lang": lang})
         self.send(200, {})
 
     def delete(self, body):

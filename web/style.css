@@ -237,6 +237,7 @@ pre{white-space:pre-wrap;background:var(--surface);padding:10px;border-radius:8p
 .nav a{display:flex;align-items:center;justify-content:center;min-height:40px;padding:0 22px;border-radius:20px;color:var(--muted);text-decoration:none;font-weight:600}
 .nav a[aria-current]{background:var(--secondary-box);color:var(--on-secondary-box)}
 .top h1{margin-right:16px}
+.top h1 select{font:inherit;min-height:44px;padding:0 8px;margin-left:-8px;background:transparent;border-color:transparent}
 
 .page{max-width:900px;margin:0 auto;padding:0 20px 32px;display:flex;flex-direction:column;gap:16px}
 .page .msg:empty{display:none}

@@ -12,10 +12,10 @@ ALIVE = Path(tempfile.gettempdir()) / "worker-alive"   # 每輪更新一次，�
 
 def generate(req, state):
     today = datetime.date.today().isoformat()
-    genre = req.get("genre", "story")
+    genre, lang = req.get("genre", "story"), req.get("lang", "ru")
     state["today"] = {"date": today, "count": used_on(state, today) + cost(genre, req["level"])}
     started, used = time.time(), {}
-    job = state["job"] = {"status": "running", "level": req["level"], "topic": req["topic"], "started": started}
+    job = state["job"] = {"status": "running", "lang": lang, "level": req["level"], "topic": req["topic"], "started": started}
 
     def report(stage, done=0, total=0):   # 網頁的進度條讀這裡
         job.update(stage=stage, done=done, total=total)
@@ -26,11 +26,11 @@ def generate(req, state):
         for attempt in (1, 2):
             pipeline.last_usage.clear()
             try:
-                story = pipeline.generate(req["level"], req["topic"], genre)
+                story = pipeline.generate(req["level"], req["topic"], genre, lang)
             finally:   # 失敗或重試的那次也花了用量
                 for k, v in pipeline.last_usage.items():
                     used[k] = used.get(k, 0) + v
-            story.update(level=req["level"], genre=genre)
+            story.update(level=req["level"], genre=genre, lang=lang)
             story["sources"] = [{"title": str(s.get("title") or s["url"])[:200], "url": s["url"]}
                                 for s in story.get("sources") or []
                                 if isinstance(s, dict) and str(s.get("url", "")).startswith(("https://", "http://"))][:10]
@@ -42,10 +42,10 @@ def generate(req, state):
                     raise
         report("gloss")
         pipeline.last_usage.clear()
-        pipeline.try_annotate(story["sentences"])
+        pipeline.try_annotate(story["sentences"], lang)
         for k, v in pipeline.last_usage.items():
             used[k] = used.get(k, 0) + v
-        sid = asyncio.run(pipeline.build(story, VOICES[req["voice"]], "-10%", report))
+        sid = asyncio.run(pipeline.build(story, VOICES[lang][req["voice"]], "-10%", report))
         if not sid:
             raise ValueError("這篇和舊故事重複，請再試一次")
         job.update(status="done", story_id=sid, title=story["title"])
@@ -54,7 +54,7 @@ def generate(req, state):
         job.update(status="failed", error=str(e)[:300])
     write_json(STATE, state)
     log = read_json(DATA / "usage.json", [])
-    log.insert(0, {"time": datetime.datetime.now().isoformat(timespec="minutes"), "genre": genre,
+    log.insert(0, {"time": datetime.datetime.now().isoformat(timespec="minutes"), "lang": lang, "genre": genre,
                    "level": req["level"], "topic": req["topic"], "title": job.get("title", ""),
                    "status": job["status"], "by": req.get("by", ""), "seconds": round(time.time() - started), **used})
     write_json(DATA / "usage.json", log[:200])
@@ -89,7 +89,7 @@ def schedule(state):
         if used_on(state, today) + cost("story", plan["level"]) > MAX_PER_DAY:
             print("今天的額度用完了，略過自動產生")
             return
-        enqueue({"type": "generate", "level": plan["level"], "voice": "female",
+        enqueue({"type": "generate", "lang": plan.get("lang", "ru"), "level": plan["level"], "voice": "female",
                  "topic": "daily life"})
 
 
