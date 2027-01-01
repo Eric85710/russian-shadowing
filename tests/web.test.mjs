@@ -42,7 +42,7 @@ function open(server, storage, hash = '') {
       const x = JSON.parse(opts.body); server.posts++;
       if (!server.seen.has(x.batch)) {
         server.seen.add(x.batch);
-        if (x.sentences) server.history[x.day] = (server.history[x.day] || 0) + x.sentences;
+        if (x.sentences) { const d = server.history[x.day] ??= {}; d[x.lang] = (d[x.lang] || 0) + x.sentences; }
         if (x.story) server.done[x.story] = (server.done[x.story] || 0) + 1;
       }
       if (server.loseReply) throw new TypeError('connection lost');
@@ -88,7 +88,7 @@ async function visit(server, storage, hash) {
   assert.fail('頁面一直重新載入');
 }
 const outbox = storage => JSON.parse(storage.get('rs.u1.outbox') || '[]');
-const total = o => Object.values(o).reduce((s, n) => s + n, 0);
+const total = o => Object.values(o).reduce((s, n) => s + (typeof n === 'number' ? n : total(n)), 0);
 const member = () => new Map([['rs.uid', '1']]);
 
 for (const [name, storage] of [['新裝置', () => new Map()], ['登入過期', member]]) {
@@ -125,7 +125,7 @@ test('斷線時的紀錄會留著，下次開頁面補送', async () => {
   assert.equal(total(server.history), 3);
   assert.deepEqual(server.done, { [A]: 1 });
   assert.deepEqual(outbox(storage), []);
-  assert.equal(page.run('store.get("today").n'), 3);
+  assert.equal(page.run('practiced(readHistory(), today())'), 3);
 });
 
 test('伺服器收到但回應遺失，重送不會重複計算', async () => {
@@ -152,7 +152,7 @@ test('點單字只念那個字，不算練完一句', async () => {
   assert.equal(page.run('audio.currentTime = .54; ticks[0](); stopped'), false);
   assert.equal(page.run('audio.currentTime = .55; ticks[0](); stopped'), true);   // 下一個字開始前停住
   assert.equal(page.run('wordTimer'), null);
-  assert.equal(page.run('store.get("today")?.n ?? 0'), 0);
+  assert.equal(page.run('practiced(readHistory(), today())'), 0);
 });
 
 test('訪客的紀錄不會送到伺服器', async () => {
@@ -257,4 +257,20 @@ test('音標：存 IPA，可以改用 KK 顯示或不顯示', async () => {
   }
   assert.equal(show('', 'neɪm'), '');
   assert.equal(page.run('prefs.ipa = "kk"; sound(undefined)'), '');   // 舊故事沒有音標
+});
+
+test('跟讀句數依語言分開記，舊紀錄當成俄文', async () => {
+  const day = new Date().toLocaleDateString('sv'), server = makeServer({ id: 1, name: 'kid', role: 'member' });
+  const page = await visit(server, member());
+  page.run('countToday(2)');
+  page.run(`load('${E}')`); await settle();
+  page.run('countToday(1); countToday(1); countToday(1)');
+  await page.run('flushProgress()');
+  assert.deepEqual(server.history, { [day]: { ru: 2, en: 3 } });
+  const count = k => page.run(`practiced(readHistory(), today(), '${k}')`);
+  assert.deepEqual([count('ru'), count('en'), count('')], [2, 3, 5]);
+  page.run("setLang('en')");
+  assert.equal(page.els.today.textContent, '今天練了 3 句');
+  page.run(`store.set('history', { '${day}': 7 })`);
+  assert.deepEqual([count('ru'), count('en'), count('')], [7, 0, 7]);
 });

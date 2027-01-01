@@ -85,14 +85,14 @@ class Accounts(unittest.TestCase):
         self.call("/api/prefs", {"accent": "green"}, kid)
         self.call("/api/prefs", {"big": "x" * 1990}, kid)   # 太長：不存，原本的保留
         state = self.call("/api/state", cookie=kid)[1]
-        self.assertEqual((state["history"], state["prefs"]), ({"2026-01-02": 5}, {"accent": "green"}))
+        self.assertEqual((state["history"], state["prefs"]), ({"2026-01-02": {"ru": 5}}, {"accent": "green"}))
         self.assertEqual(self.call("/api/state", cookie=dad)[1]["history"], {})
 
     def test_import_only_into_empty_account(self):
         kid, _ = self.member()
         self.call("/api/import", {"history": {"2026-01-01": 4, "bad": 1}, "done": {}}, kid)
         self.call("/api/import", {"history": {"2026-01-03": 9}, "done": {}}, kid)
-        self.assertEqual(self.call("/api/state", cookie=kid)[1]["history"], {"2026-01-01": 4})
+        self.assertEqual(self.call("/api/state", cookie=kid)[1]["history"], {"2026-01-01": {"ru": 4}})
 
     def test_password_change_and_logout_end_sessions(self):
         first, second = self.login(), self.login()
@@ -165,6 +165,39 @@ class Accounts(unittest.TestCase):
         self.assertEqual(self.bad_login(), 401)
         self.assertEqual(self.bad_login(), 429)
 
+    def test_progress_is_split_by_language(self):
+        kid, _ = self.member()
+        for lang, n in (("en", 2), ("ru", 1), ("en", 3), ("fr", 9), (["en"], 9)):   # 不認得的語言不記
+            self.assertEqual(self.call("/api/progress", {"day": "2026-01-02", "sentences": n, "lang": lang}, kid)[0], 200)
+        self.assertEqual(self.call("/api/state", cookie=kid)[1]["history"], {"2026-01-02": {"ru": 1, "en": 5}})
+        uid = userdb.create_user("mom", "long-enough")
+        for i in range(70):
+            for lang in ("ru", "en"):
+                userdb.add_sentences(uid, f"2026-{i // 28 + 1:02}-{i % 28 + 1:02}", 1, lang)
+        self.assertEqual(len(userdb.load_state(uid)["history"]), 60)   # 算天數，不是算筆數
+
+    def test_guest_history_with_languages_is_imported(self):
+        kid, _ = self.member()
+        self.call("/api/import", {"history": {"2026-01-01": {"ru": 4, "en": 2, "xx": 1, "fr": "a"}, "2026-01-02": 3}}, kid)
+        self.assertEqual(self.call("/api/state", cookie=kid)[1]["history"], {"2026-01-02": {"ru": 3}, "2026-01-01": {"ru": 4, "en": 2}})
+
+    def test_old_database_is_upgraded_once(self):
+        path = Path(self.tmp.name) / "old.db"
+        con = sqlite3.connect(path)
+        con.executescript(userdb.SCHEMA.replace("day TEXT NOT NULL, lang TEXT NOT NULL,", "day TEXT NOT NULL,").replace("PRIMARY KEY(user_id, day, lang)", "PRIMARY KEY(user_id, day)")
+                          + "INSERT INTO users VALUES(1,'dad',x'00',x'00','admin','{}',0); INSERT INTO progress VALUES(1,'2026-01-01',7),(1,'2026-01-02',5);")
+        con.close()
+        userdb.PATH = path
+        want = {"2026-01-02": {"ru": 5}, "2026-01-01": {"ru": 7}}
+        for _ in range(2):
+            self.assertEqual(userdb.load_state(1)["history"], want)
+            userdb.ready.discard(path)   # 當成重新啟動
+            userdb.local.path = None
+        userdb.add_sentences(1, "2026-01-02", 1, "en")
+        userdb.delete_user(1)   # 管理員不能刪，紀錄還在
+        self.assertEqual(userdb.load_state(1)["history"]["2026-01-02"], {"ru": 5, "en": 1})
+        self.assertEqual(userdb.db().execute("SELECT name FROM sqlite_master WHERE name='progress_old'").fetchall(), [])
+
     def test_resent_progress_counts_once(self):
         kid, _ = self.member()
         dad, story = self.login(), "2026-01-01-aaaaaaaa"
@@ -173,8 +206,8 @@ class Accounts(unittest.TestCase):
             self.assertEqual(self.call("/api/progress", body, kid)[0], 200)
         self.call("/api/progress", one, dad)   # 別人用到相同編號也各算各的
         state = self.call("/api/state", cookie=kid)[1]
-        self.assertEqual((state["history"], state["done"]), ({"2026-01-02": 6}, {story: 1}))
-        self.assertEqual(self.call("/api/state", cookie=dad)[1]["history"], {"2026-01-02": 3})
+        self.assertEqual((state["history"], state["done"]), ({"2026-01-02": {"ru": 6}}, {story: 1}))
+        self.assertEqual(self.call("/api/state", cookie=dad)[1]["history"], {"2026-01-02": {"ru": 3}})
 
     def test_user_ids_are_never_reused(self):
         first = userdb.create_user("kid", "long-enough")
@@ -193,7 +226,7 @@ class Accounts(unittest.TestCase):
         userdb.delete_user(2)
         self.assertEqual(userdb.create_user("kid2", "long-enough"), 3)
         userdb.record(1, "2026-01-02", 2, batch="a" * 24)
-        self.assertEqual(userdb.load_state(1)["history"], {"2026-01-02": 2})
+        self.assertEqual(userdb.load_state(1)["history"], {"2026-01-02": {"ru": 2}})
 
     def test_nothing_secret_stored_in_plain_text(self):
         cookie = self.login()

@@ -10,7 +10,8 @@ const store = {
 };
 const prefs = Object.assign({ mode: 'shadow', repeat: 3, pause: 1.4, speed: 1, stress: true, zh: 'show', note: true, ipa: 'kk' }, store.get('prefs', {}));
 const done = store.get('done', {});
-/* 學習的語言：標題選單切換，故事庫、產生故事都跟著換。沒有 lang 的舊故事是俄文 */
+/* 學習的語言：標題選單切換，故事庫、產生故事都跟著換。沒有 lang 的舊故事是俄文。
+   要加語言就在這裡加一項，選單和統計會自己長出來；後端另外要改 common.py 和 pipeline.py */
 const LANGS = {
   ru: { name: '俄文', word: /([А-Яа-яЁё\u0301-]+)/, letter: /[А-Яа-яЁё]/, voices: { female: '女聲 Svetlana', male: '男聲 Brian（多語）' },
     dict: ['查 Wiktionary', w => 'https://ru.wiktionary.org/wiki/' + encodeURIComponent(strip(w).toLowerCase())] },
@@ -19,12 +20,18 @@ const LANGS = {
 };
 const langOf = x => LANGS[x?.lang] ? x.lang : 'ru';
 let lang = langOf({ lang: store.get('lang') });
+/* 每天各語言練了幾句：{日期: {語言: 句數}}。舊格式只有一個數字，當時只有俄文 */
+const readHistory = () => Object.fromEntries(Object.entries(store.get('history', {})).map(([d, n]) => [d, typeof n === 'number' ? { ru: n } : n]));
+const practiced = (h, day, k) => k ? h[day]?.[k] || 0 : Object.values(h[day] || {}).reduce((s, n) => s + n, 0);   // 不指定語言就是全部加總
 let linked = null, list = [], story = null, S = [], cur = 0, plays = 1, waiting = null, handled = false;
 let abPick = false, a = null, b = null, loadSeq = 0, audioUrl = null;
 
 const today = () => new Date().toLocaleDateString('sv');
 const strip = s => s.normalize('NFD').replace(/\u0301/g, '').normalize('NFC');
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+for (const [id, suffix] of [['lang', '跟讀'], ['sLang', '']]) $(id).replaceChildren(...Object.entries(LANGS).map(([k, l]) => {
+  const o = el('option', '', l.name + suffix); o.value = k; return o;
+}));
 
 /* ---------- 動效 ---------- */
 const still = matchMedia('(prefers-reduced-motion: reduce)');
@@ -200,6 +207,7 @@ async function syncWords() {
     try { for (const x of [...guest].reverse()) await api('words', x); if (guest.length) { localStorage.removeItem('rs.words'); mine = await api('words'); } } catch { return; }
   }
   vocab = mine; store.set('words', vocab); drawWords();
+  if (view === 'usage') drawStats();
 }
 
 /* ---------- 故事庫 ---------- */
@@ -225,6 +233,7 @@ async function refresh(select) {
   const named = list.find(e => e.id === select) || list.find(e => e.id === asked);
   if (named) setLang(langOf(named));   // 指定的那篇可能是另一個語言
   drawLibrary(); flipped = false; drawWords();
+  if (view === 'usage') drawStats();
   const mine = list.filter(e => langOf(e) === lang);
   const want = [select, asked, story?.id, store.get('last.' + lang), store.get('last'), mine[0]?.id].find(id => mine.some(e => e.id === id));
   $('shareMsg').textContent = asked && want !== asked ? '分享的那篇文章已經刪除了。' : '';
@@ -236,6 +245,7 @@ function setLang(next) {
   const { name, voices } = LANGS[lang];
   $('lang').value = lang; document.title = name + '跟讀'; $('genTitle').textContent = `產生${name}故事`;
   for (const o of $('voice').options) o.textContent = voices[o.value];
+  countToday(0);
   $('stressBox').hidden = lang !== 'ru'; $('ipaBox').hidden = lang !== 'en';
 }
 function showEmpty(text) { loadSeq++; halt(); story = null; S = []; $('player').hidden = true; $('empty').hidden = false; $('empty').textContent = text; }
@@ -325,12 +335,13 @@ function applyPrefs() {
   drawWords();
 }
 function countToday(add) {
-  const d = store.get('today', {}), n = (d.date === today() ? d.n : 0) + add;
+  const h = readHistory();
   if (add) {
-    store.set('today', { date: today(), n });
-    const h = store.get('history', {}); h[today()] = n; store.set('history', h);
-    pushSentences(add);
+    const own = langOf(story), day = h[today()] ??= {};
+    day[own] = (day[own] || 0) + add; store.set('history', h);
+    pushSentences(add, own);
   }
+  const n = practiced(h, today(), lang);   // 標題旁邊只算目前的語言
   $('today').textContent = n ? `今天練了 ${n} 句` : '';
 }
 
@@ -627,11 +638,11 @@ async function flushProgress(keepalive) {
     } catch {}
   }));
 }
-function pushSentences(n) {
+function pushSentences(n, own) {
   if (!uid) return;
   const box = store.get('outbox', []), day = today();
   let last = box.at(-1);
-  if (!last || last.sent || last.story || last.day !== day || last.sentences >= 1000) box.push(last = { batch: newBatch(), day, sentences: 0 });
+  if (!last || last.sent || last.story || last.day !== day || last.lang !== own || last.sentences >= 1000) box.push(last = { batch: newBatch(), day, lang: own, sentences: 0 });
   last.sentences += n; store.set('outbox', box);
   clearTimeout(sentenceTimer); sentenceTimer = setTimeout(() => flushProgress(), 3000);
 }
@@ -675,15 +686,15 @@ async function account() {
   }
   for (const x of store.get('outbox', [])) {   // 還是送不出去的，先加在畫面上
     if (x.story) s.done[x.story] = (s.done[x.story] || 0) + 1;
-    else s.history[x.day] = (s.history[x.day] || 0) + x.sentences;
+    else { const d = s.history[x.day] ??= {}, k = langOf(x); d[k] = (d[k] || 0) + x.sentences; }
   }
-  store.set('history', s.history); store.set('today', { date: today(), n: s.history[today()] || 0 });
+  store.set('history', s.history);
   Object.assign(done, s.done); store.set('done', done);
   if (s.prefs.prefs) { Object.assign(prefs, s.prefs.prefs); store.set('theme', s.prefs.theme); store.set('accent', s.prefs.accent); }
   applyLook(); applyPrefs(); countToday(0); drawLibrary(); synced = true;
   syncWords();
   if (!s.prefs.prefs) pushPrefs();
-  if (view === 'usage') drawChart();
+  if (view === 'usage') drawStats();
 }
 async function drawMembers(self) {
   const users = await api('users');
@@ -722,10 +733,33 @@ for (const a of document.querySelectorAll('[data-go]')) a.onclick = () => $('gen
 
 const GENRE = { story: '分級故事', news: '時事分析', tech: '技術文章' };
 const num = n => n >= 10000 ? (n / 1000).toFixed(0) + 'k' : String(n);
-function drawChart() {
-  const h = store.get('history', {}), now = store.get('today', {});
-  if (now.date) h[now.date] = now.n;
-  const days = [...Array(14)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - 13 + i); return [d, h[d.toLocaleDateString('sv')] || 0]; });
+/* 各語言一列，點一下圖表就只看那個語言；只列用過的語言，練得多的在前面 */
+let statLang = '';
+const last14 = (h, k) => [...Array(14)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - 13 + i); return [d, practiced(h, d.toLocaleDateString('sv'), k)]; });
+function drawStats() {
+  const h = readHistory(), all = last14(h, '').reduce((s, d) => s + d[1], 0);
+  const rows = Object.keys(LANGS).map(k => ({ k, name: LANGS[k].name, sum: last14(h, k).reduce((s, d) => s + d[1], 0), now: practiced(h, today(), k),
+    stories: list.filter(e => langOf(e) === k).length, words: vocab.filter(x => x.lang === k).length }))
+    .filter(r => r.k === lang || r.sum || r.stories || r.words).sort((x, y) => y.sum - x.sum);
+  if (!rows.some(r => r.k === statLang)) statLang = '';
+  const total = k => rows.reduce((s, r) => s + r[k], 0);
+  if (rows.length > 1) rows.unshift({ k: '', name: '全部', sum: all, now: total('now'), stories: total('stories'), words: total('words') });
+  else statLang = rows[0].k;
+  $('langStats').replaceChildren(...rows.map(r => {
+    const x = el('button', 'lang-stat'), bar = el('span', 'meter'), fill = el('i'); x.type = 'button';
+    x.setAttribute('aria-pressed', String(r.k === statLang));
+    fill.style.width = (all ? r.sum / all * 100 : 0) + '%'; bar.append(fill);
+    x.append(el('b', '', r.name), el('span', 'lang-sum', `${r.sum} 句`), bar, el('small', '', `今天 ${r.now} 句　故事 ${r.stories} 篇　生字 ${r.words} 個`));
+    x.onclick = () => {   // 不重畫整排，捲動位置和鍵盤焦點才會留著
+      statLang = r.k; for (const y of $('langStats').children) y.setAttribute('aria-pressed', String(y === x));
+      drawChart(h);
+    };
+    return x;
+  }));
+  drawChart(h);
+}
+function drawChart(h) {
+  const days = last14(h, statLang);
   const max = Math.max(1, ...days.map(d => d[1]));
   $('chart').replaceChildren(...days.map(([d, n]) => {
     const li = el('li'), bar = el('i'), label = `${d.getMonth() + 1}/${d.getDate()}`;
@@ -734,7 +768,7 @@ function drawChart() {
     li.append(el('b', '', n && (n === max || d.toDateString() === new Date().toDateString()) ? n : ''), track, el('small', '', d.getDate()));
     return li;
   }));
-  $('uToday').textContent = days[13][1] + ' 句';
+  $('uToday').textContent = practiced(h, today()) + ' 句';
   [...$('chart').querySelectorAll('i')].forEach((bar, i) => motion(bar, [{ scale: '1 0' }, { scale: '1 1' }],
     { duration: 600, delay: i * 25, easing: css('--ease-enter'), fill: 'backwards' }));
 }
@@ -772,11 +806,11 @@ async function drawShares() {
 }
 async function drawUsage() {
   drawShares();
-  drawChart(); $('usageMsg').textContent = '';
+  drawStats(); $('usageMsg').textContent = '';
   let u; try { u = await api('usage'); } catch (e) { $('usageMsg').textContent = e.message; return; }
   $('uQuota').textContent = `${u.used} / ${u.limit}`; $('uMeter').style.width = Math.min(100, u.used / u.limit * 100) + '%';
   $('uStories').textContent = Object.values(u.levels).reduce((s, n) => s + n, 0) + ' 篇';
-  $('uLevels').textContent = [...Object.keys(LANGS).map(k => [k, list.filter(e => langOf(e) === k).length]).filter(x => x[1]).map(([k, n]) => `${LANGS[k].name} ${n} 篇`), `音訊 ${Math.round(u.seconds / 60)} 分鐘`, ...Object.entries(u.levels).sort().map(([k, n]) => `${k} ${n} 篇`)].join('，');
+  $('uLevels').textContent = [`音訊 ${Math.round(u.seconds / 60)} 分鐘`, ...Object.entries(u.levels).sort().map(([k, n]) => `${k} ${n} 篇`)].join('，');
   const sum = k => u.log.reduce((s, r) => s + (r[k] || 0), 0);
   $('uCost').textContent = 'US$' + sum('cost_usd').toFixed(2);
   $('uTokens').textContent = `${u.log.length} 次產文，輸入 ${num(sum('input'))}、輸出 ${num(sum('output'))} token，搜尋 ${sum('searches')} 次`;

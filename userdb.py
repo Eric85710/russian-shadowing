@@ -25,8 +25,8 @@ CREATE TABLE IF NOT EXISTS sessions(
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
 CREATE TABLE IF NOT EXISTS invites(code BLOB PRIMARY KEY, expires INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS progress(
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, sentences INTEGER NOT NULL,
-  PRIMARY KEY(user_id, day)) WITHOUT ROWID;
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, lang TEXT NOT NULL,
+  sentences INTEGER NOT NULL, PRIMARY KEY(user_id, day, lang)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS listens(
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, story TEXT NOT NULL, times INTEGER NOT NULL,
   PRIMARY KEY(user_id, story)) WITHOUT ROWID;
@@ -45,6 +45,15 @@ CREATE TRIGGER IF NOT EXISTS users_retire AFTER DELETE ON users BEGIN
   INSERT OR IGNORE INTO retired VALUES(old.id);
 END;
 """
+# 舊版的 progress 沒有語言，當時只有俄文。整段在同一個交易裡，中途失敗就維持原樣
+SPLIT_LANGS = """
+ALTER TABLE progress RENAME TO progress_old;
+CREATE TABLE progress(
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, lang TEXT NOT NULL,
+  sentences INTEGER NOT NULL, PRIMARY KEY(user_id, day, lang)) WITHOUT ROWID;
+INSERT INTO progress SELECT user_id, day, 'ru', sentences FROM progress_old;
+DROP TABLE progress_old
+"""
 local = threading.local()
 ready, setup = set(), threading.Lock()   # 建表每個檔案只做一次
 hashing = threading.BoundedSemaphore(4)   # scrypt 每次約用 16 MB，限制同時數量
@@ -54,15 +63,29 @@ class Problem(ValueError):
     """可以直接顯示給使用者的錯誤。"""
 
 
+def upgrade(con):
+    """con 要用 isolation_level=None，交易才由這裡控制。"""
+    con.execute("BEGIN IMMEDIATE")   # 先鎖住再檢查，兩個程式同時啟動也只轉一次
+    try:
+        if "lang" not in [c[1] for c in con.execute("PRAGMA table_info(progress)")]:
+            for statement in SPLIT_LANGS.split(";"):
+                con.execute(statement)
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+
+
 def db():
     """每個執行緒一條連線；WAL 讓讀取不被寫入擋住。"""
     if getattr(local, "path", None) != PATH:
         with setup:
             if PATH not in ready:
                 PATH.parent.mkdir(parents=True, exist_ok=True)
-                first = sqlite3.connect(PATH, timeout=5)
+                first = sqlite3.connect(PATH, timeout=5, isolation_level=None)
                 first.execute("PRAGMA journal_mode=WAL")   # 寫進檔案，之後的連線都沿用
                 first.executescript(SCHEMA)
+                upgrade(first)
                 first.close()
                 os.chmod(PATH, 0o600)
                 ready.add(PATH)
@@ -174,8 +197,12 @@ def delete_user(uid):
 def load_state(uid):
     con = db()
     prefs = con.execute("SELECT prefs FROM users WHERE id=?", (uid,)).fetchone()[0]
+    history = {}   # {日期: {語言: 句數}}，最近 60 個有練習的日子
+    for day, lang, n in con.execute("SELECT day, lang, sentences FROM progress WHERE user_id=?1 AND day IN (SELECT DISTINCT day "
+                                    "FROM progress WHERE user_id=?1 ORDER BY day DESC LIMIT 60) ORDER BY day DESC", (uid,)):
+        history.setdefault(day, {})[lang] = n
     return {"prefs": json.loads(prefs),
-            "history": dict(con.execute("SELECT day, sentences FROM progress WHERE user_id=? ORDER BY day DESC LIMIT 60", (uid,))),
+            "history": history,
             "done": dict(con.execute("SELECT story, times FROM listens WHERE user_id=?", (uid,)))}
 
 
@@ -185,9 +212,9 @@ def save_prefs(uid, prefs):
         db().execute("UPDATE users SET prefs=? WHERE id=?", (text, uid))
 
 
-def add_sentences(uid, day, count):
-    db().execute("INSERT INTO progress VALUES(?,?,?) ON CONFLICT DO UPDATE SET sentences=sentences+excluded.sentences",
-                 (uid, day, count))
+def add_sentences(uid, day, count, lang="ru"):
+    db().execute("INSERT INTO progress VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET sentences=sentences+excluded.sentences",
+                 (uid, day, lang, count))
 
 
 def add_listen(uid, story, times=1):
@@ -195,14 +222,14 @@ def add_listen(uid, story, times=1):
                  (uid, story, times))
 
 
-def record(uid, day, count, story=None, batch=None):
+def record(uid, day, count, story=None, batch=None, lang="ru"):
     """記一批跟讀紀錄。瀏覽器沒收到回應時會用同一個 batch 重送，同一批只算一次。"""
     con = db()
     con.execute("BEGIN IMMEDIATE")
     try:
         if not batch or con.execute("INSERT OR IGNORE INTO batches VALUES(?,?,?)", (uid, batch, int(time.time()))).rowcount:
             if count:
-                add_sentences(uid, day, count)
+                add_sentences(uid, day, count, lang)
             if story:
                 add_listen(uid, story)
         con.execute("COMMIT")

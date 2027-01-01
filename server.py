@@ -276,11 +276,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def progress(self, body, user):
         day, count, story = str(body.get("day", "")), body.get("sentences", 0), str(body.get("story", ""))
-        if not DAY.fullmatch(day) or type(count) is not int or not 0 < count <= 1000:
+        lang = body.get("lang", "ru")   # 更新前存在裝置上、還沒送出的紀錄沒有語言
+        if lang not in LANGS or not DAY.fullmatch(day) or type(count) is not int or not 0 < count <= 1000:
             count = 0
         batch = str(body.get("batch", ""))
         userdb.record(user["id"], day, count, story if STORY_ID.match(story) else None,
-                      batch if BATCH.fullmatch(batch) else None)
+                      batch if BATCH.fullmatch(batch) else None, lang)
         self.send(200, {})
 
     def prefs(self, body, user):
@@ -310,8 +311,9 @@ class Handler(BaseHTTPRequestHandler):
         history, done = body.get("history"), body.get("done")
         if not now["history"] and not now["done"]:
             for day, n in list(history.items())[:60] if isinstance(history, dict) else []:
-                if DAY.fullmatch(day) and type(n) is int and 0 < n <= 100000:
-                    userdb.add_sentences(user["id"], day, n)
+                for lang, count in (n if isinstance(n, dict) else {"ru": n}).items():
+                    if DAY.fullmatch(day) and lang in LANGS and type(count) is int and 0 < count <= 100000:
+                        userdb.add_sentences(user["id"], day, count, lang)
             for sid, n in list(done.items())[:500] if isinstance(done, dict) else []:
                 if STORY_ID.match(sid) and type(n) is int and 0 < n <= 100000:
                     userdb.add_listen(user["id"], sid, n)

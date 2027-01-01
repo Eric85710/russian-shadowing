@@ -9,7 +9,7 @@
 </head>
 <body>
 <header class="top">
-  <h1><select id="lang" aria-label="學習的語言"><option value="ru">俄文跟讀</option><option value="en">英文跟讀</option></select></h1>
+  <h1><select id="lang" aria-label="學習的語言"></select></h1>
   <nav class="nav" aria-label="主要功能">
     <i class="ink" aria-hidden="true"></i><a href="#story">故事</a><a href="#words">生字</a><a href="#usage">用量</a><a href="#settings">設定</a>
   </nav>
@@ -139,7 +139,9 @@
     <ul id="shares" class="log shares"></ul>
     <p class="sub">分享連結會直接打開那一篇。故事庫是公開的，從清單移除後舊連結仍然打得開。</p>
   </section>
-  <section class="card"><h2>最近 14 天跟讀句數</h2><ol id="chart" class="chart"></ol></section>
+  <section class="card" aria-labelledby="hStats"><h2 id="hStats">最近 14 天跟讀句數</h2>
+    <div id="langStats" class="lang-stats" role="group" aria-label="選擇要看的語言"></div>
+    <ol id="chart" class="chart"></ol></section>
   <section class="card"><h2>產文紀錄</h2><ul id="log" class="log"></ul>
     <p class="sub">金額是換算成 API 價格的估計值，訂閱不會另外收費。<span id="claudeUsage">訂閱的剩餘用量請看 <a href="https://claude.ai/settings/usage" target="_blank" rel="noopener noreferrer">claude.ai 的用量頁</a>。</span></p></section>
 </div>
@@ -168,7 +170,7 @@
     <form id="sched">
       <label class="field">開啟 <input type="checkbox" role="switch" id="sOn"></label>
       <label class="field">時間（台北） <input type="time" id="sTime" required></label>
-      <label class="field">語言 <select id="sLang"><option value="ru">俄文</option><option value="en">英文</option></select></label>
+      <label class="field">語言 <select id="sLang"></select></label>
       <label class="field">等級 <select id="sLevel"><option>A0</option><option>A1</option><option>A2</option></select></label>
       <div class="row"><button class="primary">儲存排程</button></div>
     </form>

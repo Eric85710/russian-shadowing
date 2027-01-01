@@ -297,9 +297,16 @@ button.busy:disabled{opacity:.75}
 .steps li.done{color:var(--on-surface)}
 .steps li.done::before{content:"✓ "}
 .steps li[aria-current]{background:var(--secondary-box);color:var(--on-secondary-box);font-weight:600}
+.lang-stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;margin-bottom:16px}
+.lang-stat{display:grid;grid-template-columns:1fr auto;gap:2px 12px;text-align:left;padding:10px 14px;border-radius:14px;background:var(--surface);color:var(--on-surface);white-space:normal}
+.lang-stat[aria-pressed=true]{background:var(--secondary-box);color:var(--on-secondary-box)}
+.lang-stat .lang-sum{font-weight:600}
+.lang-stat .meter,.lang-stat small{grid-column:1/-1}
+.lang-stat .meter{display:block;height:6px;margin:4px 0}
+@media (max-width:600px){.lang-stats{display:flex;overflow-x:auto;scroll-snap-type:x proximity}.lang-stat{flex:0 0 78%;scroll-snap-align:start}}
 .chart{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:2px;text-align:center}
 .chart li{display:flex;flex-direction:column;gap:4px}
-.chart b{font-size:.75rem;font-weight:500;min-height:1.4em}
+.chart b{font-size:.75rem;line-height:1.4;font-weight:500;min-height:1.4em}
 .chart div{height:120px;display:flex;align-items:flex-end;justify-content:center;border-bottom:1px solid var(--outline-soft)}
 .chart i{display:block;width:100%;max-width:24px;background:var(--primary);border-radius:4px 4px 0 0}
 .chart small{color:var(--muted);font-size:.7rem}
