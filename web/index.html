@@ -17,6 +17,16 @@
   <a id="accountBtn" class="btn" href="#account">登入</a>
   <button id="openGen" class="primary">產生故事</button>
 </header>
+<section id="making" class="making" aria-label="產生進度" hidden>
+  <div class="making-head">
+    <i class="making-icon" aria-hidden="true"></i>
+    <div class="making-words"><b id="mkTitle" role="status"></b><span id="mkText"></span></div>
+    <button id="mkRetry" hidden>再試一次</button>
+    <button id="mkClose" aria-label="關閉" hidden>✕</button>
+  </div>
+  <ol id="mkSteps" class="steps"><li>寫文章</li><li>合成語音</li><li>整理音檔</li></ol>
+  <div id="mkBar" class="meter prog" role="progressbar" aria-labelledby="mkTitle" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+</section>
 <div class="layout view" id="view-story">
   <aside class="card library" aria-labelledby="hLib">
     <h2 id="hLib">故事庫</h2>

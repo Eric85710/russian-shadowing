@@ -48,7 +48,11 @@ function open(server, storage, hash = '') {
       if (server.loseReply) throw new TypeError('connection lost');
       return reply({});
     }
-    if (url === 'api/status') return reply({ configured: true, unlocked: !!server.user, left: 1, schedule: {}, job: null });
+    if (url === 'api/generate') {
+      if (server.refuse) return { ok: false, json: async () => ({ error: server.refuse }) };
+      server.job = { status: 'queued' }; return reply({});
+    }
+    if (url === 'api/status') return reply({ configured: true, unlocked: !!server.user, left: 1, schedule: {}, job: server.job ?? null });
     return reply([]);
   }
   const context = vm.createContext({
@@ -167,4 +171,33 @@ test('英文故事的分享連結會切換到英文', async () => {
   const page = await visit(makeServer(null), new Map(), '#s=' + E);
   assert.equal(page.els.title.textContent, E);
   assert.equal(page.run('lang'), 'en');
+});
+
+test('產生文章的卡片：送出就出現，完成或失敗會換狀態', async () => {
+  const server = makeServer({ id: 1, name: 'kid', role: 'member' }), page = await visit(server, member());
+  const box = page.run("$('making')"), send = () => page.run('sendMake()');
+  server.refuse = '今天的額度不夠了';
+  await assert.rejects(send());
+  assert.notEqual(box.dataset.state, 'busy');
+  assert.equal(page.els.makeBtn.disabled, false);   // 被拒絕時可以馬上再按
+  server.refuse = '';
+  await send();
+  assert.deepEqual([box.hidden, box.dataset.state, page.els.mkTitle.textContent], [false, 'busy', '正在產生文章']);
+  server.job = { status: 'running', stage: 'voice', done: 2, total: 6, started: 0 };
+  await page.run('poll()');
+  assert.match(page.els.mkText.textContent, /合成語音第 3 \/ 6 句/);
+  server.job = { status: 'failed', error: '額度用完' };
+  await page.run('poll()');
+  assert.deepEqual([box.dataset.state, page.els.mkRetry.hidden], ['failed', false]);
+  await send();
+  server.job = { status: 'done', title: 'x', story_id: A };
+  await page.run('poll()');
+  assert.equal(box.dataset.state, 'done');
+});
+
+test('沒登入的訪客看不到別人的產生卡片', async () => {
+  const server = makeServer(null);
+  server.job = { status: 'running', stage: 'writing' };
+  const page = await visit(server, new Map());
+  assert.notEqual(page.run("$('making').dataset.state"), 'busy');
 });

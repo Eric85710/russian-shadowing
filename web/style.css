@@ -250,6 +250,31 @@ pre{white-space:pre-wrap;background:var(--surface);padding:10px;border-radius:8p
 .meter.prog{height:12px;border-radius:6px}
 .meter.prog i{border-radius:6px;transition:width .6s var(--ease)}
 .meter.flow i{width:35%;animation:flow 1.4s var(--ease) infinite}
+/* 正在產生文章：停在畫面上方，換頁或捲動都看得到；用量頁本來就有進度，不重複 */
+.making{position:sticky;top:8px;z-index:3;width:min(1200px,100% - 40px);margin:0 auto 14px;padding:14px 20px 16px;border-radius:24px;
+  background:var(--primary-box);color:var(--on-primary-box);box-shadow:0 6px 20px rgba(0,0,0,.25)}
+body[data-view=usage] .making{display:none}
+.making-head{display:flex;align-items:center;gap:14px}
+.making-words{flex:1;min-width:0;overflow-wrap:anywhere}
+.making-words b{display:block;font-size:1.1rem}
+.making-words span{font-size:.9rem;font-variant-numeric:tabular-nums}
+.making .steps{margin-top:12px}
+.making .steps li{background:color-mix(in srgb,var(--on-primary-box) 8%,transparent);color:inherit}
+.making .steps li[aria-current]{background:var(--primary);color:var(--on-primary)}
+.making .meter{background:color-mix(in srgb,var(--on-primary-box) 15%,transparent)}
+.making:not([data-state=busy]) :is(.steps,.meter){display:none}
+.making-icon{flex:none;width:32px;height:32px;display:grid;place-items:center;border-radius:50%;font:700 1.1rem/1 var(--ui)}
+.making[data-state=busy] .making-icon,button.busy::before{border:3px solid color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor;
+  border-radius:50%;animation:spin .9s linear infinite}
+.making[data-state=done] .making-icon{background:var(--primary);color:var(--on-primary)}
+.making[data-state=done] .making-icon::before{content:"✓"}
+.making[data-state=failed] .making-icon{border:2px solid var(--error);color:var(--error)}
+.making[data-state=failed] .making-icon::before{content:"!"}
+#mkClose{width:44px;min-height:44px;padding:0;background:transparent;color:inherit}
+button.busy::before{content:"";width:16px;height:16px;border-width:2px;margin-right:8px}
+button.busy:disabled{opacity:.75}
+@media (max-width:600px){.making{width:calc(100% - 20px);margin-bottom:10px;padding:12px 14px}.making .steps{display:none}.making-head{flex-wrap:wrap}#mkRetry{order:1;width:100%}}
+@keyframes spin{to{rotate:360deg}}
 @keyframes flow{from{translate:-100% 0}to{translate:290% 0}}
 .steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center;font-size:.9rem;color:var(--muted)}
 .steps li{padding:6px 4px;border-radius:16px;background:var(--surface);transition:background-color .3s var(--ease),color .3s var(--ease)}

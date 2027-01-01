@@ -330,18 +330,39 @@ async function api(path, body) {
   if (!r.ok) throw new Error(data.error || '伺服器沒有回應，請稍後再試');
   return data;
 }
+/* 頁面上方的「正在產生文章」卡片：busy、done、failed，空字串是收起來 */
+let makingTimer = null;
+function showMaking(state) {
+  const box = $('making'), fresh = box.hidden;
+  clearTimeout(makingTimer);
+  box.hidden = !state; box.dataset.state = state;
+  if (!state) return;
+  const title = { busy: '正在產生文章', done: '文章完成了', failed: '沒有產生成功' }[state];
+  if ($('mkTitle').textContent !== title) $('mkTitle').textContent = title;   // 沒變就不寫，螢幕報讀才不會一直重念
+  if (state === 'done') $('mkText').textContent = `「${status.job.title || ''}」可以開始聽了`;
+  if (state === 'failed') $('mkText').textContent = status.job?.error || '請再試一次';
+  $('mkRetry').hidden = state !== 'failed'; $('mkClose').hidden = state === 'busy';
+  if (fresh) motion(box, [{ opacity: 0, translate: '0 -24px', scale: .96 }, { opacity: 1, translate: '0 0', scale: 1 }], { duration: 500, easing: css('--spring') });
+  if (state === 'done') makingTimer = setTimeout(() => showMaking(''), 8000);
+}
+$('mkClose').onclick = () => showMaking('');
+$('mkRetry').onclick = () => { showMaking(''); $('openGen').onclick(); };
+function makeButton(text, busy, disabled) {
+  $('makeBtn').textContent = text; $('makeBtn').disabled = disabled; $('makeBtn').classList.toggle('busy', busy);
+}
 function drawProgress() {
   const job = status.job || {}, busy = ['queued', 'running'].includes(job.status);
   const step = !busy ? (job.status === 'done' ? 3 : -1) : { voice: 1, merge: 2 }[job.stage] ?? 0;
-  [...$('steps').children].forEach((li, i) => { li.classList.toggle('done', i < step); li.toggleAttribute('aria-current', busy && i === step); });
+  for (const id of ['steps', 'mkSteps']) [...$(id).children].forEach((li, i) => { li.classList.toggle('done', i < step); li.toggleAttribute('aria-current', busy && i === step); });
   // 寫文章是在等 AI 回覆，沒有百分比可報，用流動的進度條
   const waiting = busy && step === 0, pct = !busy ? (job.status === 'done' ? 100 : 0)
     : step === 1 ? Math.round(job.done / job.total * 100) : step === 2 ? 100 : 0;
-  const bar = $('progBar'), fill = bar.firstChild;
-  bar.classList.toggle('flow', waiting); fill.style.width = waiting ? '' : pct + '%';
-  if (waiting) bar.removeAttribute('aria-valuenow'); else bar.setAttribute('aria-valuenow', pct);
+  for (const bar of [$('progBar'), $('mkBar')]) {
+    bar.classList.toggle('flow', waiting); bar.firstChild.style.width = waiting ? '' : pct + '%';
+    if (waiting) bar.removeAttribute('aria-valuenow'); else bar.setAttribute('aria-valuenow', pct);
+  }
   const secs = busy && job.started ? `（已經 ${Math.max(0, Math.round(status.now - job.started))} 秒）` : '';
-  $('progText').textContent = job.status === 'queued' ? '排隊中，馬上開始。'
+  $('progText').textContent = $('mkText').textContent = job.status === 'queued' ? '排隊中，馬上開始。'
     : busy && job.stage === 'gloss' ? `AI 正在標每個單字的中文${secs}`
     : busy && step === 0 ? `AI 正在寫文章，長文可能要幾分鐘${secs}`
     : busy && step === 1 ? `合成語音第 ${job.done + 1} / ${job.total} 句，${pct}%${secs}`
@@ -360,12 +381,13 @@ async function poll(fill) {
   for (const o of $('genre').options) o.disabled = o.value !== 'story' && status.ai?.search === false;
   $('claudeUsage').hidden = (status.ai?.name || 'claude') !== 'claude';
   $('left').textContent = `今日額度剩 ${status.left}（長文算 3）`;
-  $('makeBtn').disabled = busy || !status.left; $('makeBtn').textContent = busy ? '產生中…' : '產生故事';
-  $('openGen').textContent = busy ? '產生中…' : '產生故事';
+  makeButton(busy ? '產生中…' : '產生故事', busy, busy || !status.left);
+  $('openGen').classList.toggle('busy', busy); $('openGen').textContent = busy ? '產生中…' : '產生故事';
   if (fill) { $('sOn').checked = status.schedule.enabled; $('sTime').value = status.schedule.time; $('sLevel').value = status.schedule.level; $('sLang').value = langOf(status.schedule); }
-  if (busy) { watching = true; if (status.unlocked) $('genMsg').textContent = '正在寫作和合成語音，可以關閉視窗，到「用量」頁看進度。'; polling = setTimeout(poll, 1500); }
+  if (busy) { watching = true; if (status.unlocked) { showMaking('busy'); $('genMsg').textContent = '正在產生上一篇，進度在頁面上方。'; } polling = setTimeout(poll, 1500); }
   else if (watching) {
     watching = false;
+    if (status.unlocked) showMaking(status.job?.status === 'done' ? 'done' : 'failed');
     if (status.job?.status === 'done') { $('genMsg').textContent = `已產生「${status.job.title}」`; $('gen').close(); await refresh(status.job.story_id); $('hint').textContent = '新故事好了，按播放開始'; }
     else $('genMsg').textContent = '沒有產生成功：' + (status.job?.error || '請再試一次');
     if (view === 'usage') drawUsage();
@@ -374,7 +396,15 @@ async function poll(fill) {
   if (!busy && view === 'usage') polling = setTimeout(poll, 5000);
 }
 const submit = (id, fn, msg = 'genMsg') => $(id).addEventListener('submit', async e => { e.preventDefault(); $(msg).textContent = ''; try { await fn(); } catch (err) { $(msg).textContent = err.message; } });
-submit('make', async () => { await api('generate', { lang, genre: $('genre').value, level: $('gLevel').value, topic: $('topic').value, voice: $('voice').value }); watching = true; await poll(); });
+async function sendMake() {
+  makeButton('送出中…', true, true);   // 按下去馬上有反應，不等伺服器
+  try { await api('generate', { lang, genre: $('genre').value, level: $('gLevel').value, topic: $('topic').value, voice: $('voice').value }); }
+  catch (e) { makeButton('產生故事', false, false); throw e; }
+  watching = true; status = { ...status, job: { status: 'queued' } };
+  $('gen').close(); drawProgress(); showMaking('busy');
+  await poll();
+}
+submit('make', sendMake);
 submit('sched', async () => { await api('schedule', { enabled: $('sOn').checked, time: $('sTime').value, level: $('sLevel').value, lang: $('sLang').value }); $('schedMsg').textContent = $('sOn').checked ? `已儲存，每天 ${$('sTime').value} 產生一篇${LANGS[$('sLang').value].name}故事` : '已儲存，自動產生關閉中'; }, 'schedMsg');
 const TOPICS = {
   story: [['食物', 'food'], ['家人', 'family'], ['天氣', 'weather'], ['上班', 'work'], ['旅行', 'travel'], ['購物', 'shopping'], ['動物', 'animals']],
