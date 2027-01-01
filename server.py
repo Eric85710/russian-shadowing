@@ -11,6 +11,7 @@ from common import (CLOCK, DATA, GENRES, LANGS, LEVELS, LIB, MAX_PER_DAY, ROOT, 
 
 OPEN_ACCESS = os.environ.get("OPEN_ACCESS") == "1"  # 不用登入，任何訪客都能產文、刪除、改排程
 DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+WORD_TEXT = {"word": 80, "base": 80, "zh": 60, "form": 80, "text": 600, "text_zh": 400}   # 生字的文字欄位和長度上限
 BATCH = re.compile(r"[0-9a-f]{24}")
 WINDOW, PER_IP, PER_NAME = 600, 5, 20   # 十分鐘內可以錯幾次；帳號那層擋得住換 IP 或偽造來源的人
 STATIC = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
@@ -116,6 +117,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state":
             user = self.user()
             return self.send(200, userdb.load_state(user["id"])) if user else self.error(401, "請先登入")
+        if path == "/api/words":
+            user = self.user()
+            return self.send(200, userdb.list_words(user["id"])) if user else self.error(401, "請先登入")
         if path == "/api/users":
             if (self.user() or {}).get("role") != "admin":
                 return self.error(403, "只有管理員能看")
@@ -172,7 +176,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(415, "請用 JSON")
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 <= size <= (32768 if self.path == "/api/import" else 2048):
+            if not 0 <= size <= {"/api/import": 32768, "/api/words": 8192}.get(self.path, 2048):
                 return self.error(413, "內容太長")
             body = json.loads(self.rfile.read(size) or b"{}")
             assert isinstance(body, dict)
@@ -182,7 +186,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in public:
             return public[self.path](body)
         mine = {"/api/password": self.password, "/api/progress": self.progress, "/api/prefs": self.prefs,
-                "/api/share": self.share, "/api/unshare": self.unshare, "/api/import": self.import_guest, "/api/invite": self.invite, "/api/users/delete": self.delete_user}
+                "/api/words": self.save_word, "/api/words/delete": self.delete_word, "/api/share": self.share, "/api/unshare": self.unshare, "/api/import": self.import_guest, "/api/invite": self.invite, "/api/users/delete": self.delete_user}
         if self.path in mine:
             user = self.user()
             return mine[self.path](body, user) if user else self.error(401, "請先登入")
@@ -281,6 +285,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def prefs(self, body, user):
         userdb.save_prefs(user["id"], body)
+        self.send(200, {})
+
+    def save_word(self, body, user):
+        lang, key, box, due, line = (body.get(k) for k in ("lang", "key", "box", "due", "line"))
+        story = str(body.get("story", ""))
+        if lang not in LANGS or not isinstance(key, str) or not 0 < len(key) <= 80 or not STORY_ID.match(story) \
+                or any(type(n) is not int or not 0 <= n <= most for n, most in ((box, 6), (due, 2**40), (line, 999))):
+            return self.error(400, "生字資料不正確")
+        info = {k: str(body.get(k) or "")[:most] for k, most in WORD_TEXT.items()}
+        try:
+            userdb.save_word(user["id"], lang, key, box, due, {**info, "story": story, "line": line})
+        except userdb.Problem as e:
+            return self.error(400, str(e))
+        self.send(200, {})
+
+    def delete_word(self, body, user):
+        userdb.delete_word(user["id"], str(body.get("lang", "")), str(body.get("key", "")))
         self.send(200, {})
 
     def import_guest(self, body, user):

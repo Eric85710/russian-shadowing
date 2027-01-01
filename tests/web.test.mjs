@@ -48,6 +48,11 @@ function open(server, storage, hash = '') {
       if (server.loseReply) throw new TypeError('connection lost');
       return reply({});
     }
+    if (url.startsWith('api/words')) {
+      if (!opts) return reply(server.words ?? []);
+      const x = JSON.parse(opts.body), rest = (server.words ?? []).filter(y => y.key !== x.key);
+      server.words = url === 'api/words' ? [x, ...rest] : rest; return reply({});
+    }
     if (url === 'api/generate') {
       if (server.refuse) return { ok: false, json: async () => ({ error: server.refuse }) };
       server.job = { status: 'queued' }; return reply({});
@@ -200,4 +205,45 @@ test('沒登入的訪客看不到別人的產生卡片', async () => {
   server.job = { status: 'running', stage: 'writing' };
   const page = await visit(server, new Map());
   assert.notEqual(page.run("$('making').dataset.state"), 'busy');
+});
+
+const word = key => ({ lang: 'ru', key, word: key, base: key, zh: 'x', form: '', story: A, line: 0, text: key, text_zh: 'x', box: 0, due: 0 });
+
+test('複習：記得就隔更久，忘了回到第一格並排到最後', async () => {
+  const page = await visit(makeServer(null), new Map([['rs.words', JSON.stringify([word('дом'), word('кот')])]]));
+  assert.equal(page.run('dueWords().length'), 2);
+  await page.run('$("rvNo").onclick()');
+  assert.equal(page.run('dueWords().map(x => x.key).join()'), 'кот,дом');
+  await page.run('$("rvYes").onclick()');
+  assert.equal(page.run('dueWords().map(x => x.key).join()'), 'дом');
+  assert.equal(page.run('let x = vocab.find(y => y.key === "кот"); x.box'), 1);
+  const days = () => page.run('Math.round((x.due - new Date().setHours(0, 0, 0, 0) / 1000) / 86400)');
+  const gaps = [days()];
+  for (let i = 0; i < 6; i++) { page.run('x = grade(x, true)'); gaps.push(days()); }
+  assert.deepEqual(gaps, [1, 3, 7, 14, 30, 60, 60]);
+  assert.equal(page.run('x.box'), 6);
+});
+
+test('訪客的生字在第一次登入時搬進帳號，帳號已有生字就不動', async () => {
+  const user = { id: 1, name: 'kid', role: 'member' }, guest = () => new Map([['rs.words', JSON.stringify([word('дом')])]]);
+  let server = makeServer(user), storage = guest(), page = await visit(server, storage);
+  assert.deepEqual(server.words.map(x => x.key), ['дом']);
+  assert.equal(storage.has('rs.words'), false);
+  server = makeServer(user); server.words = [word('кот')]; page = await visit(server, guest());
+  assert.equal(page.run('vocab.map(x => x.key).join()'), 'кот');
+  assert.equal(server.words.length, 1);
+});
+
+test('連不上伺服器時不會假裝收藏成功', async () => {
+  const server = makeServer({ id: 1, name: 'kid', role: 'member' }), page = await visit(server, member());
+  page.run(`picked = ${JSON.stringify(word('дом'))}`);
+  server.online = false;
+  await page.run('$("wcSave").onclick()');
+  assert.equal(page.run('vocab.length'), 0);
+  assert.match(page.els.wcSave.textContent, /沒存成功/);
+  server.online = true;
+  await page.run('$("wcSave").onclick()');
+  assert.equal(server.words.length, 1);
+  await page.run('$("wcSave").onclick()');   // 再按一次是取消收藏
+  assert.equal(server.words.length, 0);
 });

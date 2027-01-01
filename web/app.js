@@ -79,6 +79,7 @@ function lookUp(box, word, g) {
   if (own === 'en') word = word.replace(/^['’-]+|['’-]+$/g, '');
   $('wcWord').lang = $('wcBase').lang = own; $('wcWord').textContent = word; $('wcZh').textContent = zh; $('wcForm').textContent = form;
   $('wcBase').textContent = base ? '原形　' + base : ''; $('wcLink').href = url(base || word); $('wcLink').textContent = label;
+  picked = makeWord(own, word, g, story.id, cur, S[cur]); drawSave();
   card.showPopover();
   const at = box.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight, gap = 8;
   card.style.left = Math.max(gap, Math.min(innerWidth - w - gap, at.left + at.width / 2 - w / 2)) + 'px';
@@ -104,6 +105,96 @@ function follow() {
   if (!$('nowRu').querySelectorAll('.w')[i]?.classList.contains('say')) say(i);
 }
 
+/* ---------- 生字本 ---------- */
+// 記得就隔更久再考：1、3、7、14、30、60 天；忘了就回到第一格，這次複習再考一次
+const GAPS = [1, 3, 7, 14, 30, 60];
+let vocab = store.get('words', []), picked = null, flipped = false;
+const sameWord = (x, y) => x.lang === y.lang && x.key === y.key;
+function makeWord(own, word, g, id, line, s) {
+  const [zh, base, form] = g || ['', '', ''];
+  return { lang: own, key: strip(base || word).toLowerCase().slice(0, 80), word, base, zh, form, story: id, line, text: s.ru, text_zh: s.zh, box: 0, due: 0 };
+}
+/* 登入的人先存進帳號，成功才改畫面；訪客只存在這台裝置 */
+async function saveWord(x) {
+  if (uid) await api('words', x);
+  const at = vocab.findIndex(y => sameWord(x, y));
+  if (at < 0) vocab.unshift(x); else vocab[at] = x;
+  store.set('words', vocab); drawWords();
+}
+async function dropWord(x) {
+  if (uid) await api('words/delete', { lang: x.lang, key: x.key });
+  vocab = vocab.filter(y => !sameWord(x, y));
+  store.set('words', vocab); drawWords();
+}
+function drawSave(message) {
+  const on = vocab.some(y => sameWord(picked, y));
+  $('wcSave').setAttribute('aria-pressed', String(on)); $('wcSave').textContent = message || (on ? '★ 已收藏' : '☆ 收藏');
+}
+$('wcSave').onclick = async () => {
+  const x = picked, old = vocab.find(y => sameWord(x, y));
+  $('wcSave').disabled = true;
+  let failed = '';
+  try { await (old ? dropWord(old) : saveWord(x)); } catch { failed = '沒存成功，再按一次'; }
+  $('wcSave').disabled = false; drawSave(failed);
+};
+const dueWords = () => vocab.filter(x => x.lang === lang && x.due <= Date.now() / 1000).sort((x, y) => x.due - y.due);
+function grade(x, known) {
+  const day = new Date(); day.setHours(0, 0, 0, 0);
+  if (known) day.setDate(day.getDate() + GAPS[Math.min(x.box, GAPS.length - 1)]);
+  return { ...x, box: known ? Math.min(x.box + 1, GAPS.length) : 0, due: Math.floor((known ? day : Date.now()) / 1000) };
+}
+function drawReview() {
+  const due = dueWords(), x = due[0], all = vocab.filter(y => y.lang === lang);
+  $('rvCard').hidden = !x;
+  const next = Math.min(...all.map(y => y.due));
+  $('rvDone').textContent = x ? `還有 ${due.length} 個要複習` : all.length ? `都複習完了，下次是 ${new Date(next * 1000).toLocaleDateString('zh-TW')}。` : '收藏單字後，就可以在這裡複習。';
+  if (!x) return;
+  $('rvWord').lang = $('rvText').lang = x.lang; $('rvWord').textContent = x.word;
+  const at = x.text.indexOf(x.word);   // 在原句裡標出這個字
+  $('rvText').replaceChildren(...(at < 0 ? [x.text] : [x.text.slice(0, at), el('mark', '', x.word), x.text.slice(at + x.word.length)]));
+  $('rvZh').textContent = x.zh; $('rvForm').textContent = [x.base && '原形　' + x.base, x.form].filter(Boolean).join('　'); $('rvTextZh').textContent = x.text_zh;
+  $('rvAnswer').hidden = $('rvNo').hidden = $('rvYes').hidden = !flipped; $('rvShow').hidden = flipped;
+}
+function drawWords() {
+  drawReview();
+  $('hWords').textContent = LANGS[lang].name + '生字本';
+  const rows = vocab.filter(x => x.lang === lang);
+  $('wordList').replaceChildren(...(rows.length ? rows.map(x => {
+    const li = el('li'), top = el('div'), name = el('b', '', x.word), text = el('p', '', x.text), bar = el('div', 'actions');
+    name.lang = text.lang = x.lang;
+    top.append(name, el('span', '', x.zh));
+    const play = el('button', '', '聽原句'), drop = el('button', 'danger', '移除'); play.type = drop.type = 'button';
+    play.disabled = !list.some(e => e.id === x.story); if (play.disabled) play.textContent = '原文已刪除';
+    play.onclick = () => openLine(x);
+    drop.onclick = async () => { $('wordsMsg').textContent = ''; try { await dropWord(x); } catch (e) { $('wordsMsg').textContent = e.message; } };
+    bar.append(play, drop);
+    li.append(top, el('small', '', [x.base, x.form].filter(Boolean).join('　')), text, el('small', '', x.text_zh), bar);
+    return li;
+  }) : [el('li', '', '還沒有生字。在故事頁點上方大字的單字，再按「收藏」。')]));
+}
+async function openLine(x) {
+  location.hash = '#story';
+  if (story?.id !== x.story) await load(x.story);
+  if (story?.id === x.story) { a = b = null; go(x.line); }
+}
+$('rvShow').onclick = () => { flipped = true; drawReview(); };
+for (const [id, known] of [['rvNo', false], ['rvYes', true]]) $(id).onclick = async () => {
+  const x = dueWords()[0]; if (!x) return;
+  $('wordsMsg').textContent = ''; $('rvNo').disabled = $('rvYes').disabled = true;
+  flipped = false;
+  try { await saveWord(grade(x, known)); } catch (e) { flipped = true; $('wordsMsg').textContent = e.message; }
+  $('rvNo').disabled = $('rvYes').disabled = false;
+};
+/* 登入後以帳號的生字為準；帳號還沒有生字時，把這台裝置上訪客收藏的搬進去 */
+async function syncWords() {
+  let mine; try { mine = await api('words'); } catch { return; }
+  if (!mine.length) {
+    let guest = []; try { guest = JSON.parse(localStorage.getItem('rs.words')) || []; } catch {}
+    try { for (const x of [...guest].reverse()) await api('words', x); if (guest.length) { localStorage.removeItem('rs.words'); mine = await api('words'); } } catch { return; }
+  }
+  vocab = mine; store.set('words', vocab); drawWords();
+}
+
 /* ---------- 故事庫 ---------- */
 function drawLibrary() {
   const q = strip($('search').value.trim().toLowerCase()), lv = $('level').value;
@@ -126,7 +217,7 @@ async function refresh(select) {
   const asked = linked; linked = null;
   const named = list.find(e => e.id === select) || list.find(e => e.id === asked);
   if (named) setLang(langOf(named));   // 指定的那篇可能是另一個語言
-  drawLibrary();
+  drawLibrary(); flipped = false; drawWords();
   const mine = list.filter(e => langOf(e) === lang);
   const want = [select, asked, story?.id, store.get('last.' + lang), store.get('last'), mine[0]?.id].find(id => mine.some(e => e.id === id));
   $('shareMsg').textContent = asked && want !== asked ? '分享的那篇文章已經刪除了。' : '';
@@ -486,13 +577,14 @@ function route() {
     linked = name.slice(2); history.replaceState(null, '', '#story');
     if (list.length) refresh();
   }
-  view = ['usage', 'settings', 'account'].includes(name) ? name : 'story';
-  if (view !== 'story') halt();
+  view = ['words', 'usage', 'settings', 'account'].includes(name) ? name : 'story';
+  if (view !== 'story') { halt(); $('wordCard').hidePopover?.(); }
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== 'view-' + view;
   for (const x of document.querySelectorAll('.nav a')) x.toggleAttribute('aria-current', x.hash === '#' + view);
   document.body.dataset.view = view;
   slide(document.querySelector('.nav'));
   scrollTo(0, 0);
+  if (view === 'words') { flipped = false; $('wordsMsg').textContent = ''; drawWords(); }
   if (view === 'usage') { drawUsage(); poll(); }
   if (view === 'settings') { $('schedMsg').textContent = ''; poll(true); }
   if (view === 'account') { $('accMsg').textContent = ''; slide($('authMode')); }
@@ -558,7 +650,7 @@ async function account() {
   $('hAcc').textContent = '帳號';
   const admin = me.user.role === 'admin';
   $('meName').textContent = `登入中：${me.user.name}${admin ? '（管理員）' : ''}`;
-  $('uWhere').textContent = '記在你的帳號';
+  $('uWhere').textContent = '記在你的帳號'; $('wordsWhere').textContent = '存在你的帳號，每台裝置都看得到。';
   $('adminBox').hidden = !admin; if (admin) drawMembers(me.user.id);
   await flushProgress();   // 先補送上次沒送成的，再讀伺服器的數字
   let s = await api('state');
@@ -581,6 +673,7 @@ async function account() {
   Object.assign(done, s.done); store.set('done', done);
   if (s.prefs.prefs) { Object.assign(prefs, s.prefs.prefs); store.set('theme', s.prefs.theme); store.set('accent', s.prefs.accent); }
   applyLook(); applyPrefs(); countToday(0); drawLibrary(); synced = true;
+  syncWords();
   if (!s.prefs.prefs) pushPrefs();
   if (view === 'usage') drawChart();
 }

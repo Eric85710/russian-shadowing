@@ -14,6 +14,7 @@ PATH = Path(os.environ.get("RU_USERDB", Path(__file__).resolve().parent / "userd
 NAME = re.compile(r"^[\w\u4e00-\u9fff-]{2,20}$")
 MIN_PASSWORD, MAX_PASSWORD = 8, 128
 SESSION_DAYS, INVITE_DAYS, BATCH_DAYS = 30, 7, 90
+MAX_WORDS = 3000   # 每人的生字上限
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, salt BLOB NOT NULL, pw BLOB NOT NULL,
@@ -35,6 +36,10 @@ CREATE TABLE IF NOT EXISTS shares(
 CREATE TABLE IF NOT EXISTS batches(
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, id TEXT NOT NULL, created INTEGER NOT NULL,
   PRIMARY KEY(user_id, id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS words(
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, lang TEXT NOT NULL, key TEXT NOT NULL,
+  box INTEGER NOT NULL, due INTEGER NOT NULL, created INTEGER NOT NULL, info TEXT NOT NULL,
+  PRIMARY KEY(user_id, lang, key)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS retired(id INTEGER PRIMARY KEY);
 CREATE TRIGGER IF NOT EXISTS users_retire AFTER DELETE ON users BEGIN
   INSERT OR IGNORE INTO retired VALUES(old.id);
@@ -204,6 +209,33 @@ def record(uid, day, count, story=None, batch=None):
     except BaseException:
         con.execute("ROLLBACK")
         raise
+
+
+def list_words(uid):
+    """生字本，新收藏的在前。info 是單字、意思、原句等顯示用的資料。"""
+    rows = db().execute("SELECT lang, key, box, due, created, info FROM words WHERE user_id=? ORDER BY created DESC, key", (uid,))
+    return [{**json.loads(r[5]), **dict(zip(("lang", "key", "box", "due", "created"), r))} for r in rows]
+
+
+def save_word(uid, lang, key, box, due, info):
+    """收藏或更新複習進度；重送也只會有一筆。"""
+    con = db()
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        text = json.dumps(info, ensure_ascii=False)
+        if not con.execute("UPDATE words SET box=?, due=?, info=? WHERE user_id=? AND lang=? AND key=?",
+                           (box, due, text, uid, lang, key)).rowcount:
+            if con.execute("SELECT COUNT(*) FROM words WHERE user_id=?", (uid,)).fetchone()[0] >= MAX_WORDS:
+                raise Problem(f"生字本最多 {MAX_WORDS} 個字，請先移除一些")
+            con.execute("INSERT INTO words VALUES(?,?,?,?,?,?,?)", (uid, lang, key, box, due, int(time.time()), text))
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+
+
+def delete_word(uid, lang, key):
+    db().execute("DELETE FROM words WHERE user_id=? AND lang=? AND key=?", (uid, lang, key))
 
 
 def add_share(uid, story):
