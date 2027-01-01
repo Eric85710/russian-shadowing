@@ -247,3 +247,14 @@ test('連不上伺服器時不會假裝收藏成功', async () => {
   await page.run('$("wcSave").onclick()');   // 再按一次是取消收藏
   assert.equal(server.words.length, 0);
 });
+
+test('音標：存 IPA，可以改用 KK 顯示或不顯示', async () => {
+  const page = await visit(makeServer(null), new Map());
+  const show = (kind, ipa) => page.run(`prefs.ipa = '${kind}'; sound(${JSON.stringify(ipa)})`);
+  for (const [ipa, kk] of [['neɪm', '[nem]'], ['ˈoʊpən', '[ˈopən]'], ['rɛd', '[rɛd]'], ['red', '[rɛd]'], ['wɝk', '[wɝk]'], ['wɜːrk', '[wɝk]'], ['ˈwɔtɚ', '[ˈwɔtɚ]'], ['haʊs', '[haʊs]'], ['bɔɪ', '[bɔɪ]']]) {
+    assert.equal(show('kk', ipa), kk);
+    assert.equal(show('ipa', ipa), `/${ipa}/`);
+  }
+  assert.equal(show('', 'neɪm'), '');
+  assert.equal(page.run('prefs.ipa = "kk"; sound(undefined)'), '');   // 舊故事沒有音標
+});

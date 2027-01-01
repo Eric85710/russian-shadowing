@@ -106,7 +106,7 @@
       <b id="rvWord" class="rv-word"></b>
       <p id="rvText" class="rv-text"></p>
       <div id="rvAnswer" aria-live="polite">
-        <p id="rvZh" class="rv-zh"></p><p id="rvForm" class="sub"></p><p id="rvTextZh"></p>
+        <p id="rvIpa" class="ipa"></p><p id="rvZh" class="rv-zh"></p><p id="rvForm" class="sub"></p><p id="rvTextZh"></p>
       </div>
       <div class="actions">
         <button id="rvShow" class="primary">看答案</button>
@@ -147,6 +147,7 @@
 <div class="page view" id="view-settings" hidden>
   <section class="card"><h2>顯示</h2>
     <label class="field" id="stressBox">重音標示 <input type="checkbox" role="switch" id="stress"></label>
+    <label class="field" id="ipaBox">音標 <select id="ipa"><option value="kk">KK</option><option value="ipa">IPA</option><option value="">不顯示</option></select></label>
     <label class="field">註記 <input type="checkbox" role="switch" id="note"></label>
     <label class="field">中文 <select id="zh"><option value="show">顯示</option><option value="veil">先遮住</option><option value="hide">隱藏</option></select></label>
   </section>
@@ -221,6 +222,7 @@
 
 <div id="wordCard" class="word-card" popover role="dialog" aria-labelledby="wcWord">
   <b id="wcWord"></b>
+  <p id="wcIpa" class="ipa"></p>
   <p id="wcZh" class="wc-zh"></p>
   <p id="wcBase"></p>
   <p id="wcForm"></p>

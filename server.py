@@ -11,7 +11,7 @@ from common import (CLOCK, DATA, GENRES, LANGS, LEVELS, LIB, MAX_PER_DAY, ROOT, 
 
 OPEN_ACCESS = os.environ.get("OPEN_ACCESS") == "1"  # 不用登入，任何訪客都能產文、刪除、改排程
 DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-WORD_TEXT = {"word": 80, "base": 80, "zh": 60, "form": 80, "text": 600, "text_zh": 400}   # 生字的文字欄位和長度上限
+WORD_TEXT = {"word": 80, "base": 80, "zh": 60, "form": 80, "ipa": 60, "text": 600, "text_zh": 400}   # 生字的文字欄位和長度上限
 BATCH = re.compile(r"[0-9a-f]{24}")
 WINDOW, PER_IP, PER_NAME = 600, 5, 20   # 十分鐘內可以錯幾次；帳號那層擋得住換 IP 或偽造來源的人
 STATIC = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),

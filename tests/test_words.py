@@ -6,7 +6,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server, userdb
 
-CAT = {"lang": "ru", "key": "кот", "word": "кота", "base": "кот", "zh": "貓", "form": "名詞", "story": "2026-01-01-aaaaaaaa",
+CAT = {"lang": "ru", "key": "кот", "word": "кота", "base": "кот", "zh": "貓", "form": "名詞", "ipa": "", "story": "2026-01-01-aaaaaaaa",
        "line": 2, "text": "Я ви́жу кота.", "text_zh": "我看見貓。", "box": 0, "due": 0}
 
 

@@ -7,8 +7,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import common, pipeline, providers, server, worker
 
 STORY = {"title": "My Cat", "title_zh": "我的貓", "sentences": [{"en": "I don’t have 2 cats.", "zh": "我沒有兩隻貓。"}]}
-GLOSS = {"sentences": [{"n": 1, "words": [["I", "我", "I", "代名詞"], ["don't", "沒有", "do not", "助動詞"], ["have", "有", "have", "動詞"],
-                                          ["2", "兩", "two", "數詞"], ["cats", "貓", "cat", "名詞，複數"]],
+GLOSS = {"sentences": [{"n": 1, "words": [["I", "我", "I", "代名詞", "/aɪ/"], ["don't", "沒有", "do not", "助動詞", "doʊnt"], ["have", "有", "have", "動詞", "看不懂"],
+                                          ["2", "兩", "two", "數詞", "tu"], ["cats", "貓", "cat", "名詞，複數", "kæts"]],
                         "parts": [["我", [1]], ["沒有", [2, 3]], ["兩隻", [4]], ["貓", [5]], ["。", []]]}]}
 
 
@@ -54,7 +54,8 @@ class English(unittest.TestCase):
         meta = json.loads((self.lib / entry["id"] / "meta.json").read_text("utf-8"))
         s = meta["sentences"][0]
         self.assertEqual((entry["lang"], meta["lang"], s["ru"]), ("en", "en", STORY["sentences"][0]["en"]))
-        self.assertEqual(s["gloss"][1], ["沒有", "do not", "助動詞"])
+        self.assertEqual(s["gloss"][1], ["沒有", "do not", "助動詞", "doʊnt"])
+        self.assertEqual([g[3] for g in s["gloss"]], ["aɪ", "doʊnt", "", "tu", "kæts"])   # 看不懂的音標不留
         self.assertEqual(self.voices, [common.VOICES["en"]["male"]])
         self.assertEqual(common.read_json(worker.DATA / "usage.json", [])[0]["lang"], "en")
         for prompt in self.prompts:
@@ -69,6 +70,20 @@ class English(unittest.TestCase):
                 pipeline.generate(level, "x", "story", lang)
                 self.assertIn(yes, self.prompts[-1])
                 self.assertNotIn(no, self.prompts[-1])
+
+    def test_old_english_stories_get_pronunciation_once(self):
+        old = {"ru": STORY["sentences"][0]["en"], "zh": STORY["sentences"][0]["zh"], "start": 0, "parts": [],
+               "gloss": [["我", "I", "代名詞"]] * 5}
+        ru = {"ru": "дом", "zh": "家", "gloss": [["家", "дом", "名詞"]], "parts": []}
+        for sid, lang, s in (("a", "en", old), ("b", "ru", ru)):
+            (self.lib / sid).mkdir(parents=True)
+            pipeline.write_json(self.lib / sid / "meta.json", {"id": sid, "lang": lang, "sentences": [s]})
+        pipeline.write_json(self.lib / "index.json", [{"id": "a", "title": "a", "lang": "en"}, {"id": "b", "title": "b"}])
+        pipeline.fill_gloss()
+        pipeline.fill_gloss()
+        self.assertEqual(len(self.prompts), 1)   # 俄文不用補；有一個字沒音標也不會一直重問
+        s = json.loads((self.lib / "a" / "meta.json").read_text("utf-8"))["sentences"][0]
+        self.assertEqual((s["gloss"][4][3], s["start"]), ("kæts", 0))
 
     def test_different_english_stories_are_not_duplicates(self):
         for text, new in (("One cat.", True), ("Two dogs.", True), ("one cat", False)):

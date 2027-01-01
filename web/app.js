@@ -8,7 +8,7 @@ const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(space + k)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(space + k, JSON.stringify(v)); } catch {} },
 };
-const prefs = Object.assign({ mode: 'shadow', repeat: 3, pause: 1.4, speed: 1, stress: true, zh: 'show', note: true }, store.get('prefs', {}));
+const prefs = Object.assign({ mode: 'shadow', repeat: 3, pause: 1.4, speed: 1, stress: true, zh: 'show', note: true, ipa: 'kk' }, store.get('prefs', {}));
 const done = store.get('done', {});
 /* 學習的語言：標題選單切換，故事庫、產生故事都跟著換。沒有 lang 的舊故事是俄文 */
 const LANGS = {
@@ -71,13 +71,20 @@ function chinese(node, s) {
     else node.append(z);
   }
 }
+/* 資料存的是美式 IPA；KK 音標符號幾乎一樣，只差幾個母音的寫法 */
+function sound(ipa) {
+  if (!ipa || !prefs.ipa) return '';
+  if (prefs.ipa === 'ipa') return `/${ipa}/`;
+  return '[' + ipa.replace(/[ː.\u0361]/g, '').replace(/ɹ/g, 'r').replace(/ɡ/g, 'g').replace(/ɜr?/g, 'ɝ').replace(/ɝr/g, 'ɝ')
+    .replace(/oʊ/g, 'o').replace(/eɪ|e/g, v => v === 'e' ? 'ɛ' : 'e') + ']';
+}
 /* 點大字區的單字：念一次，並開小卡 */
 function lookUp(box, word, g) {
   halt();   // 停下來看，不然念到下一句單字就不見了
   playWord(cur, [...$('nowRu').children].indexOf(box.parentNode));
-  const [zh, base, form] = g || ['', '', ''], card = $('wordCard'), own = langOf(story), [label, url] = LANGS[own].dict;   // 沒有逐字資料時只有單字和連結
+  const [zh, base, form, ipa] = g || ['', '', ''], card = $('wordCard'), own = langOf(story), [label, url] = LANGS[own].dict;   // 沒有逐字資料時只有單字和連結
   if (own === 'en') word = word.replace(/^['’-]+|['’-]+$/g, '');
-  $('wcWord').lang = $('wcBase').lang = own; $('wcWord').textContent = word; $('wcZh').textContent = zh; $('wcForm').textContent = form;
+  $('wcWord').lang = $('wcBase').lang = own; $('wcWord').textContent = word; $('wcIpa').textContent = sound(ipa); $('wcZh').textContent = zh; $('wcForm').textContent = form;
   $('wcBase').textContent = base ? '原形　' + base : ''; $('wcLink').href = url(base || word); $('wcLink').textContent = label;
   picked = makeWord(own, word, g, story.id, cur, S[cur]); drawSave();
   card.showPopover();
@@ -111,8 +118,8 @@ const GAPS = [1, 3, 7, 14, 30, 60];
 let vocab = store.get('words', []), picked = null, flipped = false;
 const sameWord = (x, y) => x.lang === y.lang && x.key === y.key;
 function makeWord(own, word, g, id, line, s) {
-  const [zh, base, form] = g || ['', '', ''];
-  return { lang: own, key: strip(base || word).toLowerCase().slice(0, 80), word, base, zh, form, story: id, line, text: s.ru, text_zh: s.zh, box: 0, due: 0 };
+  const [zh, base, form, ipa = ''] = g || ['', '', ''];
+  return { lang: own, key: strip(base || word).toLowerCase().slice(0, 80), word, base, zh, form, ipa, story: id, line, text: s.ru, text_zh: s.zh, box: 0, due: 0 };
 }
 /* 登入的人先存進帳號，成功才改畫面；訪客只存在這台裝置 */
 async function saveWord(x) {
@@ -152,7 +159,7 @@ function drawReview() {
   $('rvWord').lang = $('rvText').lang = x.lang; $('rvWord').textContent = x.word;
   const at = x.text.indexOf(x.word);   // 在原句裡標出這個字
   $('rvText').replaceChildren(...(at < 0 ? [x.text] : [x.text.slice(0, at), el('mark', '', x.word), x.text.slice(at + x.word.length)]));
-  $('rvZh').textContent = x.zh; $('rvForm').textContent = [x.base && '原形　' + x.base, x.form].filter(Boolean).join('　'); $('rvTextZh').textContent = x.text_zh;
+  $('rvIpa').textContent = sound(x.ipa); $('rvZh').textContent = x.zh; $('rvForm').textContent = [x.base && '原形　' + x.base, x.form].filter(Boolean).join('　'); $('rvTextZh').textContent = x.text_zh;
   $('rvAnswer').hidden = $('rvNo').hidden = $('rvYes').hidden = !flipped; $('rvShow').hidden = flipped;
 }
 function drawWords() {
@@ -168,7 +175,7 @@ function drawWords() {
     play.onclick = () => openLine(x);
     drop.onclick = async () => { $('wordsMsg').textContent = ''; try { await dropWord(x); } catch (e) { $('wordsMsg').textContent = e.message; } };
     bar.append(play, drop);
-    li.append(top, el('small', '', [x.base, x.form].filter(Boolean).join('　')), text, el('small', '', x.text_zh), bar);
+    li.append(top, el('small', 'ipa', sound(x.ipa)), el('small', '', [x.base, x.form].filter(Boolean).join('　')), text, el('small', '', x.text_zh), bar);
     return li;
   }) : [el('li', '', '還沒有生字。在故事頁點上方大字的單字，再按「收藏」。')]));
 }
@@ -229,7 +236,7 @@ function setLang(next) {
   const { name, voices } = LANGS[lang];
   $('lang').value = lang; document.title = name + '跟讀'; $('genTitle').textContent = `產生${name}故事`;
   for (const o of $('voice').options) o.textContent = voices[o.value];
-  $('stressBox').hidden = lang !== 'ru';
+  $('stressBox').hidden = lang !== 'ru'; $('ipaBox').hidden = lang !== 'en';
 }
 function showEmpty(text) { loadSeq++; halt(); story = null; S = []; $('player').hidden = true; $('empty').hidden = false; $('empty').textContent = text; }
 
@@ -308,13 +315,14 @@ function applyPrefs() {
   audio.playbackRate = prefs.speed;
   $('speed').value = prefs.speed; $('speedOut').textContent = (+prefs.speed).toFixed(2) + '×';
   $('pause').value = prefs.pause; $('pauseOut').textContent = (+prefs.pause).toFixed(1) + '×';
-  $('repeat').value = prefs.repeat; $('stress').checked = prefs.stress; $('note').checked = prefs.note; $('zh').value = prefs.zh;
+  $('repeat').value = prefs.repeat; $('stress').checked = prefs.stress; $('note').checked = prefs.note; $('zh').value = prefs.zh; $('ipa').value = prefs.ipa;
   for (const btn of $('mode').querySelectorAll('button')) btn.setAttribute('aria-pressed', String(btn.dataset.mode === prefs.mode));
   slide($('mode'));
   $('repeatBox').hidden = prefs.mode !== 'loop'; $('pauseBox').hidden = prefs.mode !== 'shadow';
   document.body.classList.toggle('no-zh', prefs.zh === 'hide'); document.body.classList.toggle('veil-zh', prefs.zh === 'veil');
   document.body.classList.toggle('no-note', !prefs.note);
   if (story) { drawLines(); drawNow(); }
+  drawWords();
 }
 function countToday(add) {
   const d = store.get('today', {}), n = (d.date === today() ? d.n : 0) + add;
@@ -537,7 +545,7 @@ addEventListener('scroll', () => $('wordCard').hidePopover?.(), { passive: true 
 for (const btn of $('mode').querySelectorAll('button')) btn.onclick = () => { halt(); prefs.mode = btn.dataset.mode; plays = 1; applyPrefs(); };
 for (const k of ['speed', 'pause', 'repeat']) $(k).oninput = e => { prefs[k] = +e.target.value; applyPrefs(); };
 for (const k of ['stress', 'note']) $(k).onchange = e => { prefs[k] = e.target.checked; applyPrefs(); };
-$('zh').onchange = e => { prefs.zh = e.target.value; applyPrefs(); };
+for (const k of ['zh', 'ipa']) $(k).onchange = e => { prefs[k] = e.target.value; applyPrefs(); };
 $('lang').onchange = e => { setLang(e.target.value); $('shareMsg').textContent = ''; refresh(); };
 $('search').oninput = drawLibrary; $('level').onchange = drawLibrary;
 $('openGen').onclick = () => { $('genMsg').textContent = ''; $('gen').showModal(); poll(true); };
